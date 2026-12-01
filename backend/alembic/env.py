@@ -6,7 +6,12 @@ from sqlalchemy import pool
 from alembic import context
 
 from app.db.base import Base
-from app.models import Station, Observation
+
+# Import des modèles pour les enregistrer dans les métadonnées SQLAlchemy
+from app.models.station import Station
+from app.models.observation import Observation
+from app.models.observation_import import ObservationImport
+
 from app.core.config import settings
 
 # this is the Alembic Config object, which provides

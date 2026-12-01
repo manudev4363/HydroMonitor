@@ -1,11 +1,11 @@
-
 from sqlalchemy import select, tuple_, func
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta, timezone, date
 
 from app.db.database import SessionLocal
 from app.models.station import Station
 from app.models.observation import Observation as ObservationModel
 from app.schemas.observation import Observation as ObservationSchema
+from app.models.observation_import import ObservationImport
 
 
 def save_observations(
@@ -227,15 +227,55 @@ def get_latest_observation_dates() -> dict:
             for station_code, latest_timestamp in results
         }
 
+
 def get_observations_by_station(
     station_code: str,
     grandeur_hydro: str = "H,Q",
     size: int = 100,
-    offset: int = 0
-) -> list:
+    offset: int = 0,
+    date_debut: date | None = None,
+    date_fin: date | None = None
+) -> dict:
     """
     Récupère les observations d'une station depuis PostgreSQL.
+
+    Filtres facultatifs :
+    - date_debut : première date incluse
+    - date_fin : dernière date incluse
+
+    Les dates sont interprétées dans le fuseau Europe/Paris.
     """
+
+    from zoneinfo import ZoneInfo
+
+    paris_timezone = ZoneInfo("Europe/Paris")
+
+    # Construction des filtres temporels
+    conditions_temporelles = []
+
+    if date_debut is not None:
+        debut = datetime.combine(
+            date_debut,
+            datetime.min.time(),
+            tzinfo=paris_timezone
+        ).astimezone(timezone.utc)
+
+        conditions_temporelles.append(
+            ObservationModel.timestamp >= debut
+        )
+
+    if date_fin is not None:
+        lendemain = date_fin + timedelta(days=1)
+
+        fin_exclusive = datetime.combine(
+            lendemain,
+            datetime.min.time(),
+            tzinfo=paris_timezone
+        ).astimezone(timezone.utc)
+
+        conditions_temporelles.append(
+            ObservationModel.timestamp < fin_exclusive
+        )
 
     with SessionLocal() as db:
 
@@ -252,12 +292,17 @@ def get_observations_by_station(
 
         grandeurs = grandeur_hydro.split(",")
 
+        # Conditions communes aux deux requêtes
+        conditions = [
+            ObservationModel.station_id == station.id,
+            ObservationModel.measurement_type.in_(grandeurs),
+            *conditions_temporelles
+        ]
+
+        # Récupération des observations
         observations = db.scalars(
             select(ObservationModel)
-            .where(
-                ObservationModel.station_id == station.id,
-                ObservationModel.measurement_type.in_(grandeurs)
-            )
+            .where(*conditions)
             .order_by(
                 ObservationModel.timestamp.desc()
             )
@@ -265,13 +310,11 @@ def get_observations_by_station(
             .offset(offset)
         ).all()
 
+        # Comptage des observations correspondant aux filtres
         total = db.scalar(
             select(func.count(ObservationModel.id))
-            .where(
-                ObservationModel.station_id == station.id,
-                ObservationModel.measurement_type.in_(grandeurs)
-            )
-        )
+            .where(*conditions)
+        ) or 0
 
         return {
             "station_code": station.code,
@@ -291,6 +334,7 @@ def get_observations_by_station(
                 for item in observations
             ]
         }
+
 
 def get_observation_statistics() -> dict:
     """
@@ -332,3 +376,151 @@ def get_observations_last_24h() -> int:
         )
 
         return total or 0
+
+
+def create_observation_import() -> int:
+    """
+    Crée une nouvelle entrée dans l'historique
+    au démarrage d'une synchronisation.
+    """
+
+    with SessionLocal() as db:
+        try:
+            import_record = ObservationImport(
+                started_at=datetime.now(timezone.utc),
+                status="running"
+            )
+
+            db.add(import_record)
+            db.commit()
+            db.refresh(import_record)
+
+            return import_record.id
+
+        except Exception:
+            db.rollback()
+            raise
+
+def update_observation_import(
+    import_id: int,
+    result: dict,
+    error_message: str | None = None
+) -> None:
+    """
+    Met à jour la progression d'un import en cours.
+    """
+
+    with SessionLocal() as db:
+        try:
+            import_record = db.get(
+                ObservationImport,
+                import_id
+            )
+
+            if import_record is None:
+                raise ValueError(
+                    f"Import introuvable : {import_id}"
+                )
+
+            import_record.stations_processed = result.get(
+                "stations_processed", 0
+            )
+
+            import_record.total_stations = result.get(
+                "total_stations", 0
+            )
+
+            import_record.failed_stations = result.get(
+                "failed_stations", 0
+            )
+
+            import_record.total_received = result.get(
+                "total_received", 0
+            )
+
+            import_record.inserted = result.get(
+                "inserted", 0
+            )
+
+            import_record.updated = result.get(
+                "updated", 0
+            )
+
+            import_record.unchanged = result.get(
+                "unchanged", 0
+            )
+
+            import_record.error_message = error_message
+
+            db.commit()
+
+        except Exception:
+            db.rollback()
+            raise
+
+def finish_observation_import(
+    import_id: int,
+    status: str,
+    result: dict | None = None,
+    error_message: str | None = None
+) -> None:
+    """
+    Termine une synchronisation et enregistre
+    son résultat dans l'historique.
+    """
+
+    if status not in ("success", "partial", "failed"):
+        raise ValueError(f"Statut invalide : {status}")
+
+    result = result or {}
+
+    with SessionLocal() as db:
+        try:
+            import_record = db.get(
+                ObservationImport,
+                import_id
+            )
+
+            if import_record is None:
+                raise ValueError(
+                    f"Import introuvable : {import_id}"
+                )
+
+            import_record.finished_at = datetime.now(timezone.utc)
+            import_record.status = status
+
+            import_record.stations_processed = result.get(
+                "stations_processed", 0
+            )
+
+            import_record.total_stations = result.get(
+                "total_stations", 0
+            )
+
+            import_record.failed_stations = result.get(
+                "failed_stations", 0
+            )
+
+            import_record.total_received = result.get(
+                "total_received", 0
+            )
+
+            import_record.inserted = result.get(
+                "inserted", 0
+            )
+
+            import_record.updated = result.get(
+                "updated", 0
+            )
+
+            import_record.unchanged = result.get(
+                "unchanged", 0
+            )
+
+            import_record.error_message = error_message
+
+            db.commit()
+
+        except Exception:
+            db.rollback()
+            raise

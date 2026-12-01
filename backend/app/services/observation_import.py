@@ -101,9 +101,13 @@ async def import_all_observations(
                     station_code
                 )
 
+                error_detail = (
+                    f"{type(error).__name__}: {error!r}"
+                )
+
                 errors.append({
                     "station_code": station_code,
-                    "error": str(error)
+                    "error": error_detail
                 })
 
             # 4. Mise à jour de la progression

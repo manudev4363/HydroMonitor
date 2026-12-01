@@ -6,7 +6,7 @@ from sqlalchemy import select
 from app.db.database import SessionLocal
 from app.models.observation_import import ObservationImport
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query, BackgroundTasks
 from datetime import date
 
 from app.services.hubeau import get_observations
@@ -131,20 +131,26 @@ async def import_observations(
         )
 
 @router.post("/observations/import-all")
-async def import_all_stations_observations():
+async def import_all_stations_observations(
+    background_tasks: BackgroundTasks
+):
     """
-    Importe les observations de toutes les stations
-    enregistrées dans PostgreSQL.
+    Lance l'import des observations de toutes les stations
+    en arrière-plan.
     """
 
-    try:
-        return await import_all_observations()
+    import_id = create_observation_import()
 
-    except httpx.HTTPError as error:
-        raise HTTPException(
-            status_code=502,
-            detail=f"Erreur Hub'Eau : {error}"
-        )
+    background_tasks.add_task(
+        import_all_observations,
+        import_id=import_id
+    )
+
+    return {
+        "import_id": import_id,
+        "status": "running",
+        "message": "Synchronisation des observations lancée."
+    }
 
 @router.get("/observations/statistics")
 async def get_global_observation_statistics():

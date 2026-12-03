@@ -1,19 +1,26 @@
 
 import { useEffect, useState } from 'react'
+
 import { getStations } from '../services/stationService'
 import type { Station } from '../services/stationService'
+
 import {
   getObservationStatistics,
   getObservationLast24h
 } from '../services/observationService'
+
 import type {
   ObservationStatistics,
   ObservationLast24h
 } from '../services/observationService'
 
+import ObservationSync from '../components/observations/ObservationSync'
+
 function Dashboard() {
   const [stations, setStations] = useState<Station[]>([])
-  const [statistics, setStatistics] = useState<ObservationStatistics | null>(null)
+  const [statistics, setStatistics] =
+    useState<ObservationStatistics | null>(null)
+
   const [observationsLast24h, setObservationsLast24h] =
     useState<ObservationLast24h | null>(null)
 
@@ -21,11 +28,10 @@ function Dashboard() {
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
+    let cancelled = false
+
     async function loadDashboard() {
       try {
-        setLoading(true)
-        setError(null)
-
         const [
           stationsData,
           statisticsData,
@@ -36,19 +42,33 @@ function Dashboard() {
           getObservationLast24h()
         ])
 
+        if (cancelled) return
+
         setStations(stationsData)
         setStatistics(statisticsData)
         setObservationsLast24h(last24hData)
 
       } catch (err) {
+        if (cancelled) return
+
         console.error(err)
-        setError('Impossible de récupérer les données du tableau de bord.')
+
+        setError(
+          'Impossible de récupérer les données du tableau de bord.'
+        )
+
       } finally {
-        setLoading(false)
+        if (!cancelled) {
+          setLoading(false)
+        }
       }
     }
 
-    loadDashboard()
+    void loadDashboard()
+
+    return () => {
+      cancelled = true
+    }
   }, [])
 
   const totalStations = stations.length
@@ -118,11 +138,16 @@ function Dashboard() {
         <h1 className="text-2xl font-bold text-gray-900">
           Tableau de bord
         </h1>
+
         <p className="mt-1 text-sm text-gray-500">
           Vue d'ensemble du réseau hydrométrique HydroMonitor.
         </p>
       </div>
 
+      {/* Synchronisation globale */}
+      <ObservationSync />
+
+      {/* Indicateurs */}
       {loading ? (
         <p className="text-gray-500">
           Chargement des indicateurs...
@@ -136,7 +161,7 @@ function Dashboard() {
           {indicators.map(indicator => (
             <div
               key={indicator.title}
-              className="rounded-xl border border-gray-200 bg-white p-6 shadow-sm"
+              className={`rounded-xl border border-gray-200 bg-white p-6 shadow-sm`}
             >
               <div className={`inline-flex rounded-lg p-3 ${indicator.background}`}>
                 <span className={`text-2xl font-bold ${indicator.color}`}>

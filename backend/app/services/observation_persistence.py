@@ -1,11 +1,31 @@
-from sqlalchemy import select, tuple_, func
+
+import logging
+
 from datetime import datetime, timedelta, timezone, date
+from zoneinfo import ZoneInfo
+
+from sqlalchemy import select, tuple_, func
 
 from app.db.database import SessionLocal
 from app.models.station import Station
 from app.models.observation import Observation as ObservationModel
 from app.schemas.observation import Observation as ObservationSchema
 from app.models.observation_import import ObservationImport
+
+
+logger = logging.getLogger(__name__)
+
+
+def normalize_datetime(value: datetime) -> datetime:
+    """
+    Normalise une date avec fuseau horaire en UTC.
+    """
+    if value.tzinfo is None:
+        raise ValueError(
+            "Une observation possède une date sans fuseau horaire."
+        )
+
+    return value.astimezone(timezone.utc)
 
 
 def save_observations(
@@ -24,7 +44,7 @@ def save_observations(
         return {
             "inserted": 0,
             "updated": 0,
-            "unchanged": 0
+            "unchanged": 0,
         }
 
     inserted = 0
@@ -60,35 +80,38 @@ def save_observations(
                     f"Stations inconnues : {sorted(missing_stations)}"
                 )
 
-            # 2. Construction des clés des observations
+            # 2. Déduplication des observations entrantes.
+            # En cas de doublon, la dernière valeur reçue est conservée.
 
-            observation_keys = {
-                (
-                    stations_by_code[item.station_code].id,
+            observations_by_key = {}
+
+            for item in observations:
+                station = stations_by_code[item.station_code]
+
+                key = (
+                    station.id,
                     normalize_datetime(item.observed_at),
-                    item.grandeur
+                    item.grandeur,
                 )
-                for item in observations
-            }
 
-            # 3. Recherche des observations déjà enregistrées par lots de 500
+                observations_by_key[key] = item
 
+            # 3. Recherche des observations existantes par lots de 500
+
+            observation_keys = list(observations_by_key.keys())
             existing_observations = []
-
-            observation_keys_list = list(observation_keys)
 
             batch_size = 500
 
-            for i in range(0, len(observation_keys_list), batch_size):
-
-                batch = observation_keys_list[i:i + batch_size]
+            for i in range(0, len(observation_keys), batch_size):
+                batch = observation_keys[i:i + batch_size]
 
                 batch_observations = db.scalars(
                     select(ObservationModel).where(
                         tuple_(
                             ObservationModel.station_id,
                             ObservationModel.timestamp,
-                            ObservationModel.measurement_type
+                            ObservationModel.measurement_type,
                         ).in_(batch)
                     )
                 ).all()
@@ -99,25 +122,18 @@ def save_observations(
                 (
                     item.station_id,
                     normalize_datetime(item.timestamp),
-                    item.measurement_type
+                    item.measurement_type,
                 ): item
                 for item in existing_observations
             }
 
             # 4. Insertion ou actualisation
 
-            for item in observations:
-
+            for key, item in observations_by_key.items():
                 station = stations_by_code[item.station_code]
 
                 normalized_timestamp = normalize_datetime(
                     item.observed_at
-                )
-
-                key = (
-                    station.id,
-                    normalized_timestamp,
-                    item.grandeur
                 )
 
                 data = {
@@ -127,29 +143,28 @@ def save_observations(
                     "unit": item.unit,
                     "measurement_type": item.grandeur,
                     "method": item.method,
-                    "qualification": item.qualification
+                    "qualification": item.qualification,
                 }
 
                 existing = existing_by_key.get(key)
 
                 if existing is None:
-
                     new_observation = ObservationModel(
                         station_id=station.id,
-                        **data
+                        **data,
                     )
 
                     db.add(new_observation)
+
+                    # Évite de traiter à nouveau cette clé comme une insertion
                     existing_by_key[key] = new_observation
 
                     inserted += 1
 
                 else:
-
                     changed = False
 
                     for field, value in data.items():
-
                         if getattr(existing, field) != value:
                             setattr(existing, field, value)
                             changed = True
@@ -163,59 +178,35 @@ def save_observations(
 
             db.commit()
 
-        except Exception as e:
+        except Exception:
             db.rollback()
-
-            import traceback
-
-            traceback.print_exc()
-            print("Type :", type(e).__name__)
-            print("Message :", str(e))
-
-            if e.__cause__:
-                print("Cause PostgreSQL :", repr(e.__cause__))
-
+            logger.exception(
+                "Erreur lors de l'enregistrement des observations."
+            )
             raise
 
     return {
         "inserted": inserted,
         "updated": updated,
-        "unchanged": unchanged
+        "unchanged": unchanged,
     }
 
-def normalize_datetime(value):
-    """
-    Normalise une date avec fuseau horaire en UTC.
-    """
-    if value.tzinfo is None:
-        raise ValueError(
-            "Une observation possède une date sans fuseau horaire."
-        )
-
-    return value.astimezone(timezone.utc)
 
 def get_latest_observation_dates() -> dict:
     """
-    Retourne la dernière date d'observation
-    enregistrée pour chaque station.
-
-    Résultat :
-    {
-        "K004551001": datetime(...),
-        "K004552001": datetime(...),
-    }
+    Retourne la dernière date d'observation enregistrée
+    pour chaque station.
     """
 
     with SessionLocal() as db:
-
         results = db.execute(
             select(
                 Station.code,
-                func.max(ObservationModel.timestamp)
+                func.max(ObservationModel.timestamp),
             )
             .outerjoin(
                 ObservationModel,
-                Station.id == ObservationModel.station_id
+                Station.id == ObservationModel.station_id,
             )
             .group_by(Station.code)
         ).all()
@@ -234,30 +225,23 @@ def get_observations_by_station(
     size: int = 100,
     offset: int = 0,
     date_debut: date | None = None,
-    date_fin: date | None = None
+    date_fin: date | None = None,
 ) -> dict:
     """
     Récupère les observations d'une station depuis PostgreSQL.
 
-    Filtres facultatifs :
-    - date_debut : première date incluse
-    - date_fin : dernière date incluse
-
     Les dates sont interprétées dans le fuseau Europe/Paris.
     """
 
-    from zoneinfo import ZoneInfo
-
     paris_timezone = ZoneInfo("Europe/Paris")
 
-    # Construction des filtres temporels
     conditions_temporelles = []
 
     if date_debut is not None:
         debut = datetime.combine(
             date_debut,
             datetime.min.time(),
-            tzinfo=paris_timezone
+            tzinfo=paris_timezone,
         ).astimezone(timezone.utc)
 
         conditions_temporelles.append(
@@ -270,7 +254,7 @@ def get_observations_by_station(
         fin_exclusive = datetime.combine(
             lendemain,
             datetime.min.time(),
-            tzinfo=paris_timezone
+            tzinfo=paris_timezone,
         ).astimezone(timezone.utc)
 
         conditions_temporelles.append(
@@ -278,7 +262,6 @@ def get_observations_by_station(
         )
 
     with SessionLocal() as db:
-
         station = db.scalar(
             select(Station).where(
                 Station.code == station_code
@@ -292,25 +275,20 @@ def get_observations_by_station(
 
         grandeurs = grandeur_hydro.split(",")
 
-        # Conditions communes aux deux requêtes
         conditions = [
             ObservationModel.station_id == station.id,
             ObservationModel.measurement_type.in_(grandeurs),
-            *conditions_temporelles
+            *conditions_temporelles,
         ]
 
-        # Récupération des observations
         observations = db.scalars(
             select(ObservationModel)
             .where(*conditions)
-            .order_by(
-                ObservationModel.timestamp.desc()
-            )
+            .order_by(ObservationModel.timestamp.desc())
             .limit(size)
             .offset(offset)
         ).all()
 
-        # Comptage des observations correspondant aux filtres
         total = db.scalar(
             select(func.count(ObservationModel.id))
             .where(*conditions)
@@ -329,10 +307,10 @@ def get_observations_by_station(
                     observed_at=item.timestamp,
                     value=item.result,
                     method=item.method,
-                    qualification=item.qualification
+                    qualification=item.qualification,
                 )
                 for item in observations
-            ]
+            ],
         }
 
 
@@ -342,7 +320,6 @@ def get_observation_statistics() -> dict:
     """
 
     with SessionLocal() as db:
-
         total = db.scalar(
             select(func.count()).select_from(ObservationModel)
         ) or 0
@@ -353,8 +330,9 @@ def get_observation_statistics() -> dict:
 
         return {
             "total_observations": total,
-            "last_observation_at": latest
+            "last_observation_at": latest,
         }
+
 
 def get_observations_last_24h() -> int:
     """
@@ -366,7 +344,6 @@ def get_observations_last_24h() -> int:
     last_24h = now - timedelta(hours=24)
 
     with SessionLocal() as db:
-
         total = db.scalar(
             select(func.count())
             .select_from(ObservationModel)
@@ -388,7 +365,7 @@ def create_observation_import() -> int:
         try:
             import_record = ObservationImport(
                 started_at=datetime.now(timezone.utc),
-                status="running"
+                status="running",
             )
 
             db.add(import_record)
@@ -399,12 +376,16 @@ def create_observation_import() -> int:
 
         except Exception:
             db.rollback()
+            logger.exception(
+                "Erreur lors de la création de l'historique d'import."
+            )
             raise
+
 
 def update_observation_import(
     import_id: int,
     result: dict,
-    error_message: str | None = None
+    error_message: str | None = None,
 ) -> None:
     """
     Met à jour la progression d'un import en cours.
@@ -414,7 +395,7 @@ def update_observation_import(
         try:
             import_record = db.get(
                 ObservationImport,
-                import_id
+                import_id,
             )
 
             if import_record is None:
@@ -425,48 +406,46 @@ def update_observation_import(
             import_record.stations_processed = result.get(
                 "stations_processed", 0
             )
-
             import_record.total_stations = result.get(
                 "total_stations", 0
             )
-
             import_record.failed_stations = result.get(
                 "failed_stations", 0
             )
-
             import_record.total_received = result.get(
                 "total_received", 0
             )
-
             import_record.inserted = result.get(
                 "inserted", 0
             )
-
             import_record.updated = result.get(
                 "updated", 0
             )
-
             import_record.unchanged = result.get(
                 "unchanged", 0
             )
-
             import_record.error_message = error_message
 
             db.commit()
 
         except Exception:
             db.rollback()
+            logger.exception(
+                "Erreur lors de la mise à jour de la progression "
+                "de l'import %s.",
+                import_id,
+            )
             raise
+
 
 def finish_observation_import(
     import_id: int,
     status: str,
     result: dict | None = None,
-    error_message: str | None = None
+    error_message: str | None = None,
 ) -> None:
     """
-    Termine une synchronisation et enregistre
-    son résultat dans l'historique.
+    Termine une synchronisation et enregistre son résultat.
     """
 
     if status not in ("success", "partial", "failed"):
@@ -478,7 +457,7 @@ def finish_observation_import(
         try:
             import_record = db.get(
                 ObservationImport,
-                import_id
+                import_id,
             )
 
             if import_record is None:
@@ -492,35 +471,32 @@ def finish_observation_import(
             import_record.stations_processed = result.get(
                 "stations_processed", 0
             )
-
             import_record.total_stations = result.get(
                 "total_stations", 0
             )
-
             import_record.failed_stations = result.get(
                 "failed_stations", 0
             )
-
             import_record.total_received = result.get(
                 "total_received", 0
             )
-
             import_record.inserted = result.get(
                 "inserted", 0
             )
-
             import_record.updated = result.get(
                 "updated", 0
             )
-
             import_record.unchanged = result.get(
                 "unchanged", 0
             )
-
             import_record.error_message = error_message
 
             db.commit()
 
         except Exception:
             db.rollback()
+            logger.exception(
+                "Erreur lors de la finalisation de l'import %s.",
+                import_id,
+            )
             raise

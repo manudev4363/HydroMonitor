@@ -1,3 +1,4 @@
+
 import { NavLink } from 'react-router'
 
 function Sidebar() {
@@ -10,6 +11,7 @@ function Sidebar() {
       <nav className="flex flex-col gap-3">
         <NavLink
           to="/"
+          end
           className={({ isActive }) =>
             `p-3 rounded-lg ${
               isActive ? 'bg-blue-600' : 'hover:bg-slate-700'
@@ -28,6 +30,17 @@ function Sidebar() {
           }
         >
           Stations
+        </NavLink>
+
+        <NavLink
+          to="/observations"
+          className={({ isActive }) =>
+            `p-3 rounded-lg ${
+              isActive ? 'bg-blue-600' : 'hover:bg-slate-700'
+            }`
+          }
+        >
+          Observations
         </NavLink>
       </nav>
     </aside>

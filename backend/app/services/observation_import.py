@@ -1,15 +1,13 @@
+
 import asyncio
 import logging
 
 import httpx
 
-from sqlalchemy import select
-from sqlalchemy import text
+from sqlalchemy import select, text
 from sqlalchemy.engine import Connection
 
-from app.db.database import engine
-
-from app.db.database import SessionLocal
+from app.db.database import engine, SessionLocal
 from app.models.station import Station
 from app.schemas.observation import Observation
 
@@ -24,19 +22,12 @@ from app.services.observation_persistence import (
 
 logger = logging.getLogger(__name__)
 
-# Nombre maximal de stations traitées simultanément.
 MAX_CONCURRENT_STATIONS = 5
-
-# Identifiant unique du verrou de synchronisation globale.
 IMPORT_LOCK_ID = 20261203
 
-def acquire_global_import_lock() -> Connection | None:
-    """
-    Tente d'acquérir le verrou PostgreSQL de synchronisation globale.
 
-    Retourne la connexion dédiée si le verrou est obtenu.
-    Retourne None si une autre synchronisation est déjà en cours.
-    """
+def acquire_global_import_lock() -> Connection | None:
+    """Acquiert un verrou PostgreSQL dédié à la synchronisation."""
 
     connection = engine.connect()
 
@@ -52,8 +43,7 @@ def acquire_global_import_lock() -> Connection | None:
             connection.close()
             return None
 
-        logger.info("Verrou PostgreSQL de synchronisation acquis.")
-
+        logger.info("Verrou PostgreSQL acquis.")
         return connection
 
     except Exception:
@@ -63,9 +53,7 @@ def acquire_global_import_lock() -> Connection | None:
 
 
 def release_global_import_lock(connection: Connection) -> None:
-    """
-    Libère le verrou PostgreSQL et ferme la connexion dédiée.
-    """
+    """Libère le verrou PostgreSQL et ferme sa connexion."""
 
     try:
         released = connection.execute(
@@ -76,19 +64,12 @@ def release_global_import_lock(connection: Connection) -> None:
         connection.commit()
 
         if released:
-            logger.info("Verrou PostgreSQL de synchronisation libéré.")
+            logger.info("Verrou PostgreSQL libéré.")
         else:
-            logger.warning(
-                "Le verrou PostgreSQL n'était plus détenu par cette connexion."
-            )
+            logger.warning("Verrou PostgreSQL déjà libéré.")
 
     except Exception:
-        logger.exception(
-            "Erreur lors de la libération du verrou PostgreSQL."
-        )
-
-        # Ne pas remettre en circulation une connexion
-        # susceptible de conserver le verrou.
+        logger.exception("Erreur de libération du verrou.")
         connection.invalidate()
 
     finally:
@@ -99,17 +80,17 @@ async def run_import_with_lock(
     connection: Connection,
     import_id: int
 ) -> dict:
-    """
-    Exécute la synchronisation et garantit la libération du verrou.
-    """
+    """Exécute l'import et garantit la libération du verrou."""
 
     try:
         return await import_all_observations(
             import_id=import_id
         )
-
     finally:
-        release_global_import_lock(connection)
+        await asyncio.to_thread(
+            release_global_import_lock,
+            connection
+        )
 
 
 async def import_all_observations(
@@ -117,10 +98,7 @@ async def import_all_observations(
     size: int = 100,
     import_id: int | None = None
 ) -> dict:
-    """
-    Importe les observations de toutes les stations
-    avec traitement parallèle et suivi de progression.
-    """
+    """Synchronise les observations de toutes les stations."""
 
     if import_id is None:
         import_id = await asyncio.to_thread(
@@ -134,40 +112,38 @@ async def import_all_observations(
 
     stations_processed = 0
     total_stations = 0
-
     errors = []
 
-    try:
+    tasks = []
 
-        # 1. Récupération des stations
+    try:
+        # Récupération des stations
         with SessionLocal() as db:
             station_codes = db.scalars(
-                select(Station.code)
+                select(Station.code).order_by(Station.code)
             ).all()
 
         total_stations = len(station_codes)
 
         logger.info(
-            "Début de l'import : %s stations à traiter",
+            "Début de synchronisation : %s stations.",
             total_stations
         )
 
-        # 2. Création du sémaphore
+        if total_stations == 0:
+            raise RuntimeError("Aucune station disponible.")
+
         semaphore = asyncio.Semaphore(
             MAX_CONCURRENT_STATIONS
         )
 
-        # 3. Traitement individuel d'une station
         async def process_station(
             station_code: str,
             client: httpx.AsyncClient
         ) -> dict:
 
             async with semaphore:
-
                 try:
-
-                    # Récupération des observations
                     raw_observations = await get_observations(
                         station_code=station_code,
                         grandeur_hydro=grandeur_hydro,
@@ -175,19 +151,11 @@ async def import_all_observations(
                         client=client
                     )
 
-                    # Validation Pydantic
                     observations = [
                         Observation.model_validate(item)
                         for item in raw_observations
                     ]
 
-                    logger.info(
-                        "Station %s : %s observations reçues",
-                        station_code,
-                        len(observations)
-                    )
-
-                    # Écriture PostgreSQL dans un thread
                     result = await asyncio.to_thread(
                         save_observations,
                         observations
@@ -203,9 +171,8 @@ async def import_all_observations(
                     }
 
                 except Exception as error:
-
                     logger.exception(
-                        "Erreur pendant l'import de la station %s",
+                        "Erreur station %s",
                         station_code
                     )
 
@@ -216,11 +183,10 @@ async def import_all_observations(
                         "updated": 0,
                         "unchanged": 0,
                         "error": (
-                            f"{type(error).__name__}: {error!r}"
+                            f"{type(error).__name__}: {error}"
                         )
                     }
 
-        # 4. Configuration du client HTTP partagé
         timeout = httpx.Timeout(
             60.0,
             connect=15.0
@@ -236,7 +202,6 @@ async def import_all_observations(
             limits=limits
         ) as client:
 
-            # Création des tâches
             tasks = [
                 asyncio.create_task(
                     process_station(code, client)
@@ -244,27 +209,24 @@ async def import_all_observations(
                 for code in station_codes
             ]
 
-            # Traitement dès qu'une station termine
             for completed_task in asyncio.as_completed(tasks):
 
                 station_result = await completed_task
 
-                stations_processed += (
-                    1 if station_result["error"] is None else 0
-                )
+                # Toute station terminée compte dans la progression.
+                stations_processed += 1
 
                 total_received += station_result["received"]
                 total_inserted += station_result["inserted"]
                 total_updated += station_result["updated"]
                 total_unchanged += station_result["unchanged"]
 
-                if station_result["error"] is not None:
+                if station_result["error"]:
                     errors.append({
                         "station_code": station_result["station_code"],
                         "error": station_result["error"]
                     })
 
-                # Mise à jour de la progression
                 result = {
                     "stations_processed": stations_processed,
                     "total_stations": total_stations,
@@ -287,13 +249,11 @@ async def import_all_observations(
                     error_message
                 )
 
-        # 5. Détermination du statut final
-        if errors and stations_processed > 0:
+        # Statut final
+        if errors and stations_processed > len(errors):
             status = "partial"
-
         elif errors:
             status = "failed"
-
         else:
             status = "success"
 
@@ -312,7 +272,6 @@ async def import_all_observations(
             for item in errors
         ) or None
 
-        # 6. Finalisation
         await asyncio.to_thread(
             finish_observation_import,
             import_id,
@@ -322,7 +281,7 @@ async def import_all_observations(
         )
 
         logger.info(
-            "Import terminé : statut=%s, stations=%s/%s",
+            "Synchronisation terminée : %s, %s/%s stations.",
             status,
             stations_processed,
             total_stations
@@ -336,16 +295,18 @@ async def import_all_observations(
         }
 
     except Exception as error:
+        logger.exception("Erreur générale de synchronisation.")
 
-        logger.exception(
-            "Erreur générale pendant la synchronisation"
-        )
+        # Annulation et récupération des tâches encore actives.
+        for task in tasks:
+            if not task.done():
+                task.cancel()
 
-        status = (
-            "partial"
-            if stations_processed > 0
-            else "failed"
-        )
+        if tasks:
+            await asyncio.gather(
+                *tasks,
+                return_exceptions=True
+            )
 
         result = {
             "stations_processed": stations_processed,
@@ -357,15 +318,19 @@ async def import_all_observations(
             "unchanged": total_unchanged
         }
 
-        error_message = "\n".join(
-            f"Station {item['station_code']} : {item['error']}"
-            for item in errors
+        status = (
+            "partial"
+            if stations_processed > 0
+            else "failed"
         )
 
-        if error_message:
-            error_message += f"\nErreur générale : {error}"
-        else:
-            error_message = str(error)
+        error_message = (
+            "\n".join(
+                f"Station {item['station_code']} : {item['error']}"
+                for item in errors
+            )
+            + f"\nErreur générale : {error}"
+        )
 
         try:
             await asyncio.to_thread(
@@ -375,10 +340,9 @@ async def import_all_observations(
                 result,
                 error_message
             )
-
         except Exception:
             logger.exception(
-                "Impossible d'enregistrer le statut final de l'import"
+                "Impossible de finaliser l'historique."
             )
 
         raise

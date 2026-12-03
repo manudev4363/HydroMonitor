@@ -1,10 +1,8 @@
-
-import ObservationChart from "../components/observations/ObservationChart"
+import ObservationChart from "../components/observations/ObservationChart";
 
 function Observation() {
   return (
     <div className="space-y-6">
-
       <div>
         <h1 className="text-2xl font-bold text-gray-900">
           Observations hydrométriques
@@ -16,9 +14,8 @@ function Observation() {
       </div>
 
       <ObservationChart />
-
     </div>
-  )
+  );
 }
 
-export default Observation
+export default Observation;

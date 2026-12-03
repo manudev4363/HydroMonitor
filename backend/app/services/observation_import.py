@@ -1,12 +1,15 @@
 
+import asyncio
 import logging
 
+import httpx
+
 from sqlalchemy import select
-from tqdm import tqdm
 
 from app.db.database import SessionLocal
 from app.models.station import Station
 from app.schemas.observation import Observation
+
 from app.services.hubeau import get_observations
 
 from app.services.observation_persistence import (
@@ -18,22 +21,24 @@ from app.services.observation_persistence import (
 
 logger = logging.getLogger(__name__)
 
+# Nombre maximal de stations traitées simultanément.
+MAX_CONCURRENT_STATIONS = 5
+
 
 async def import_all_observations(
     grandeur_hydro: str = "H,Q",
-    size: int = 100, 
+    size: int = 100,
     import_id: int | None = None
 ) -> dict:
     """
     Importe les observations de toutes les stations
-    enregistrées dans PostgreSQL.
-
-    Enregistre l'historique et la progression de l'import.
+    avec traitement parallèle et suivi de progression.
     """
 
-    # 1. Création de l'historique
     if import_id is None:
-        import_id = create_observation_import()
+        import_id = await asyncio.to_thread(
+            create_observation_import
+        )
 
     total_received = 0
     total_inserted = 0
@@ -47,7 +52,7 @@ async def import_all_observations(
 
     try:
 
-        # 2. Récupération des stations
+        # 1. Récupération des stations
         with SessionLocal() as db:
             station_codes = db.scalars(
                 select(Station.code)
@@ -60,65 +65,120 @@ async def import_all_observations(
             total_stations
         )
 
-        # 3. Import station par station
-        for station_code in tqdm(
-            station_codes,
-            desc="Import des observations",
-            unit="station"
-        ):
+        # 2. Création du sémaphore
+        semaphore = asyncio.Semaphore(
+            MAX_CONCURRENT_STATIONS
+        )
 
-            try:
-                raw_observations = await get_observations(
-                    station_code=station_code,
-                    grandeur_hydro=grandeur_hydro,
-                    size=size
+        # 3. Traitement individuel d'une station
+        async def process_station(
+            station_code: str,
+            client: httpx.AsyncClient
+        ) -> dict:
+
+            async with semaphore:
+
+                try:
+
+                    # Récupération des observations
+                    raw_observations = await get_observations(
+                        station_code=station_code,
+                        grandeur_hydro=grandeur_hydro,
+                        size=size,
+                        client=client
+                    )
+
+                    # Validation Pydantic
+                    observations = [
+                        Observation.model_validate(item)
+                        for item in raw_observations
+                    ]
+
+                    logger.info(
+                        "Station %s : %s observations reçues",
+                        station_code,
+                        len(observations)
+                    )
+
+                    # Écriture PostgreSQL dans un thread
+                    result = await asyncio.to_thread(
+                        save_observations,
+                        observations
+                    )
+
+                    return {
+                        "station_code": station_code,
+                        "received": len(observations),
+                        "inserted": result["inserted"],
+                        "updated": result["updated"],
+                        "unchanged": result["unchanged"],
+                        "error": None
+                    }
+
+                except Exception as error:
+
+                    logger.exception(
+                        "Erreur pendant l'import de la station %s",
+                        station_code
+                    )
+
+                    return {
+                        "station_code": station_code,
+                        "received": 0,
+                        "inserted": 0,
+                        "updated": 0,
+                        "unchanged": 0,
+                        "error": (
+                            f"{type(error).__name__}: {error!r}"
+                        )
+                    }
+
+        # 4. Configuration du client HTTP partagé
+        timeout = httpx.Timeout(
+            60.0,
+            connect=15.0
+        )
+
+        limits = httpx.Limits(
+            max_connections=MAX_CONCURRENT_STATIONS,
+            max_keepalive_connections=MAX_CONCURRENT_STATIONS
+        )
+
+        async with httpx.AsyncClient(
+            timeout=timeout,
+            limits=limits
+        ) as client:
+
+            # Création des tâches
+            tasks = [
+                asyncio.create_task(
+                    process_station(code, client)
+                )
+                for code in station_codes
+            ]
+
+            # Traitement dès qu'une station termine
+            for completed_task in asyncio.as_completed(tasks):
+
+                station_result = await completed_task
+
+                stations_processed += (
+                    1 if station_result["error"] is None else 0
                 )
 
-                observations = [
-                    Observation.model_validate(item)
-                    for item in raw_observations
-                ]
+                total_received += station_result["received"]
+                total_inserted += station_result["inserted"]
+                total_updated += station_result["updated"]
+                total_unchanged += station_result["unchanged"]
 
-                logger.info(
-                    "Station %s : %s observations reçues",
-                    station_code,
-                    len(observations)
-                )
+                if station_result["error"] is not None:
+                    errors.append({
+                        "station_code": station_result["station_code"],
+                        "error": station_result["error"]
+                    })
 
-                result = save_observations(observations)
-
-                total_received += len(observations)
-                total_inserted += result["inserted"]
-                total_updated += result["updated"]
-                total_unchanged += result["unchanged"]
-
-                stations_processed += 1
-
-            except Exception as error:
-
-                logger.exception(
-                    "Erreur pendant l'import de la station %s",
-                    station_code
-                )
-
-                error_detail = (
-                    f"{type(error).__name__}: {error!r}"
-                )
-
-                errors.append({
-                    "station_code": station_code,
-                    "error": error_detail
-                })
-
-            # 4. Mise à jour de la progression
-            error_message = "\n".join(
-                f"Station {item['station_code']} : {item['error']}"
-                for item in errors
-            ) or None
-
-            update_observation_import(
-                import_id=import_id,
-                result={
+                # Mise à jour de la progression
+                result = {
                     "stations_processed": stations_processed,
                     "total_stations": total_stations,
                     "failed_stations": len(errors),
@@ -126,9 +186,19 @@ async def import_all_observations(
                     "inserted": total_inserted,
                     "updated": total_updated,
                     "unchanged": total_unchanged
-                },
-                error_message=error_message
-            )
+                }
+
+                error_message = "\n".join(
+                    f"Station {item['station_code']} : {item['error']}"
+                    for item in errors
+                ) or None
+
+                await asyncio.to_thread(
+                    update_observation_import,
+                    import_id,
+                    result,
+                    error_message
+                )
 
         # 5. Détermination du statut final
         if errors and stations_processed > 0:
@@ -140,7 +210,6 @@ async def import_all_observations(
         else:
             status = "success"
 
-        # 6. Construction du résultat final
         result = {
             "stations_processed": stations_processed,
             "total_stations": total_stations,
@@ -156,12 +225,13 @@ async def import_all_observations(
             for item in errors
         ) or None
 
-        # 7. Finalisation de l'import
-        finish_observation_import(
-            import_id=import_id,
-            status=status,
-            result=result,
-            error_message=error_message
+        # 6. Finalisation
+        await asyncio.to_thread(
+            finish_observation_import,
+            import_id,
+            status,
+            result,
+            error_message
         )
 
         logger.info(
@@ -211,11 +281,12 @@ async def import_all_observations(
             error_message = str(error)
 
         try:
-            finish_observation_import(
-                import_id=import_id,
-                status=status,
-                result=result,
-                error_message=error_message
+            await asyncio.to_thread(
+                finish_observation_import,
+                import_id,
+                status,
+                result,
+                error_message
             )
 
         except Exception:

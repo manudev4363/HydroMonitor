@@ -24,11 +24,14 @@ export interface ObservationResponse {
 
 export type ObservationGrandeur = 'H' | 'Q' | 'H,Q' | 'Q,H'
 
+
 export async function getObservationsByStation(
   stationCode: string,
   grandeurHydro: ObservationGrandeur = 'H,Q',
   size: number = 100,
-  offset: number = 0
+  offset: number = 0,
+  dateDebut?: string,
+  dateFin?: string
 ): Promise<Observation[]> {
 
   const response = await api.get<ObservationResponse>(
@@ -37,13 +40,16 @@ export async function getObservationsByStation(
       params: {
         grandeur_hydro: grandeurHydro,
         size,
-        offset
+        offset,
+        date_debut: dateDebut,
+        date_fin: dateFin
       }
     }
   )
 
   return response.data.observations
 }
+
 
 export interface ObservationStatistics {
   total_observations: number

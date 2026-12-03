@@ -1,10 +1,13 @@
-
 import asyncio
 import logging
 
 import httpx
 
 from sqlalchemy import select
+from sqlalchemy import text
+from sqlalchemy.engine import Connection
+
+from app.db.database import engine
 
 from app.db.database import SessionLocal
 from app.models.station import Station
@@ -23,6 +26,90 @@ logger = logging.getLogger(__name__)
 
 # Nombre maximal de stations traitées simultanément.
 MAX_CONCURRENT_STATIONS = 5
+
+# Identifiant unique du verrou de synchronisation globale.
+IMPORT_LOCK_ID = 20261203
+
+def acquire_global_import_lock() -> Connection | None:
+    """
+    Tente d'acquérir le verrou PostgreSQL de synchronisation globale.
+
+    Retourne la connexion dédiée si le verrou est obtenu.
+    Retourne None si une autre synchronisation est déjà en cours.
+    """
+
+    connection = engine.connect()
+
+    try:
+        acquired = connection.execute(
+            text("SELECT pg_try_advisory_lock(:lock_id)"),
+            {"lock_id": IMPORT_LOCK_ID}
+        ).scalar_one()
+
+        connection.commit()
+
+        if not acquired:
+            connection.close()
+            return None
+
+        logger.info("Verrou PostgreSQL de synchronisation acquis.")
+
+        return connection
+
+    except Exception:
+        connection.invalidate()
+        connection.close()
+        raise
+
+
+def release_global_import_lock(connection: Connection) -> None:
+    """
+    Libère le verrou PostgreSQL et ferme la connexion dédiée.
+    """
+
+    try:
+        released = connection.execute(
+            text("SELECT pg_advisory_unlock(:lock_id)"),
+            {"lock_id": IMPORT_LOCK_ID}
+        ).scalar_one()
+
+        connection.commit()
+
+        if released:
+            logger.info("Verrou PostgreSQL de synchronisation libéré.")
+        else:
+            logger.warning(
+                "Le verrou PostgreSQL n'était plus détenu par cette connexion."
+            )
+
+    except Exception:
+        logger.exception(
+            "Erreur lors de la libération du verrou PostgreSQL."
+        )
+
+        # Ne pas remettre en circulation une connexion
+        # susceptible de conserver le verrou.
+        connection.invalidate()
+
+    finally:
+        connection.close()
+
+
+async def run_import_with_lock(
+    connection: Connection,
+    import_id: int
+) -> dict:
+    """
+    Exécute la synchronisation et garantit la libération du verrou.
+    """
+
+    try:
+        return await import_all_observations(
+            import_id=import_id
+        )
+
+    finally:
+        release_global_import_lock(connection)
 
 
 async def import_all_observations(

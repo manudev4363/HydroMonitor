@@ -1,4 +1,3 @@
-
 import httpx
 
 from sqlalchemy import select
@@ -21,7 +20,13 @@ from app.schemas.observation import (
     Observation,
     ObservationPaginated
 )
-from app.services.observation_import import import_all_observations
+
+from app.services.observation_import import (
+    import_all_observations,
+    acquire_global_import_lock,
+    release_global_import_lock,
+    run_import_with_lock
+)
 
 router = APIRouter(
     prefix="/stations",
@@ -135,22 +140,46 @@ async def import_all_stations_observations(
     background_tasks: BackgroundTasks
 ):
     """
-    Lance l'import des observations de toutes les stations
-    en arrière-plan.
+    Lance l'import global uniquement si aucune
+    autre synchronisation n'est déjà en cours.
     """
 
-    import_id = create_observation_import()
+    # 1. Tentative d'acquisition du verrou PostgreSQL
+    lock_connection = acquire_global_import_lock()
 
-    background_tasks.add_task(
-        import_all_observations,
-        import_id=import_id
-    )
+    if lock_connection is None:
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "Une synchronisation globale est déjà en cours. "
+                "Veuillez patienter avant de relancer un import."
+            )
+        )
 
-    return {
-        "import_id": import_id,
-        "status": "running",
-        "message": "Synchronisation des observations lancée."
-    }
+    try:
+
+        # 2. Création de l'historique après acquisition du verrou
+        import_id = create_observation_import()
+
+        # 3. Lancement de la synchronisation avec conservation du verrou
+        background_tasks.add_task(
+            run_import_with_lock,
+            lock_connection,
+            import_id
+        )
+
+        return {
+            "import_id": import_id,
+            "status": "running",
+            "message": "Synchronisation des observations lancée."
+        }
+
+    except Exception:
+
+        # Si le lancement échoue, libération immédiate du verrou
+        release_global_import_lock(lock_connection)
+
+        raise
 
 @router.get("/observations/statistics")
 async def get_global_observation_statistics():

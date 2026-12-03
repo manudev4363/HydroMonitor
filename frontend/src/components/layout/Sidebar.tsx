@@ -29,6 +29,17 @@ function Sidebar() {
         >
           Stations
         </NavLink>
+
+        <NavLink
+          to="/observations"
+          className={({ isActive }) =>
+            `p-3 rounded-lg ${
+              isActive ? 'bg-blue-600' : 'hover:bg-slate-700'
+            }`
+          }
+        >
+          Observations
+        </NavLink>
       </nav>
     </aside>
   )

@@ -1,38 +1,51 @@
+
 import httpx
 
 HUBEAU_BASE_URL = "https://hubeau.eaufrance.fr/api/v2/hydrometrie"
 
+
 async def get_stations(department_code: str = "43"):
-    """ Récupère les station hydrométriques du département de la Haute-Loire depuis Hub'Eau"""
+    """Récupère les stations hydrométriques du département."""
+
     url = f"{HUBEAU_BASE_URL}/referentiel/stations"
 
     params = {
-        "code_departement":department_code,
+        "code_departement": department_code,
         "en_service": 1,
-        "format":"json",
-        "size":100
+        "format": "json",
+        "size": 100
     }
 
     async with httpx.AsyncClient(timeout=20.0) as client:
         response = await client.get(url, params=params)
         response.raise_for_status()
 
-    data = response.json()
-
-    return data.get("data", [])
-
+    return response.json().get("data", [])
 
 
 async def get_observations(
     station_code: str,
     grandeur_hydro: str = "H,Q",
     size: int = 100,
-    date_debut_obs: str | None = None
+    date_debut_obs: str | None = None,
+    client: httpx.AsyncClient | None = None
 ):
     """
-    Récupère toutes les pages d'observations hydrométriques
-    d'une station depuis Hub'Eau.
+    Récupère toutes les pages d'observations d'une station.
+
+    Un client HTTPX partagé peut être fourni pour réutiliser
+    les connexions pendant un import global.
     """
+
+    if client is None:
+        async with httpx.AsyncClient(timeout=60.0) as own_client:
+            return await get_observations(
+                station_code=station_code,
+                grandeur_hydro=grandeur_hydro,
+                size=size,
+                date_debut_obs=date_debut_obs,
+                client=own_client
+            )
 
     url = f"{HUBEAU_BASE_URL}/observations_tr"
 
@@ -49,34 +62,30 @@ async def get_observations(
 
     observations = []
 
-    async with httpx.AsyncClient(timeout=30.0) as client:
+    while url:
 
-        while url:
+        response = await client.get(
+            url,
+            params=params
+        )
 
-            response = await client.get(
-                url,
-                params=params
-            )
+        try:
+            response.raise_for_status()
 
-            try:
-                response.raise_for_status()
+        except httpx.HTTPStatusError as error:
+            raise RuntimeError(
+                f"Erreur Hub'Eau HTTP {error.response.status_code} "
+                f"pour la station {station_code}. "
+                f"Réponse : {error.response.text[:1000]}"
+            ) from error
 
-            except httpx.HTTPStatusError as e:
-                raise RuntimeError(
-                    f"Erreur Hub'Eau HTTP {e.response.status_code} "
-                    f"pour la station {station_code}. "
-                    f"Réponse : {e.response.text[:1000]}"
-                ) from e
+        data = response.json()
 
-            data = response.json()
+        observations.extend(data.get("data", []))
 
-            # Ajout des observations de la page actuelle
-            observations.extend(data.get("data", []))
+        url = data.get("next")
 
-            # Récupération de l'URL de la page suivante
-            url = data.get("next")
-
-            # Les paramètres sont déjà présents dans l'URL suivante
-            params = None
+        # L'URL suivante contient déjà ses paramètres.
+        params = None
 
     return observations

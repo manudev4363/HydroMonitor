@@ -1,2 +1,5 @@
 fastapi[standard]
 httpx
+SQLAlchemy
+psycopg2-binary
+pydantic-settings

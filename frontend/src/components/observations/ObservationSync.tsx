@@ -23,11 +23,28 @@ interface ImportStatusResponse {
   message?: string;
 }
 
+// Formate une durée en minutes et secondes.
+function formatDuration(milliseconds: number): string {
+  const totalSeconds = Math.max(0, Math.floor(milliseconds / 1000));
+  const minutes = Math.floor(totalSeconds / 60);
+  const seconds = totalSeconds % 60;
+
+  if (minutes >= 60) {
+    const hours = Math.floor(minutes / 60);
+    const remainingMinutes = minutes % 60;
+
+    return `${hours} h ${remainingMinutes} min ${seconds} s`;
+  }
+
+  return `${minutes} min ${seconds.toString().padStart(2, "0")} s`;
+}
+
 function ObservationSync() {
   const [lastImport, setLastImport] = useState<ImportStatus | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [starting, setStarting] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
+  const [now, setNow] = useState<number>(Date.now());
 
   const isRunning = lastImport?.status === "running";
 
@@ -48,40 +65,12 @@ function ObservationSync() {
     }
   }, []);
 
-useEffect(() => {
-let cancelled = false;
+  // Chargement initial du statut.
+  useEffect(() => {
+    void fetchStatus();
+  }, [fetchStatus]);
 
-const loadStatus = async () => {
-    try {
-    const response = await api.get<ImportStatusResponse>(
-        "/stations/observations/import-status"
-    );
-
-    if (!cancelled) {
-        setLastImport(response.data.last_import);
-        setError(null);
-    }
-    } catch {
-    if (!cancelled) {
-        setError(
-        "Impossible de récupérer le statut de synchronisation."
-        );
-    }
-    } finally {
-    if (!cancelled) {
-        setLoading(false);
-    }
-    }
-};
-
-  void loadStatus();
-
-  return () => {
-    cancelled = true;
-  };
-}, []);
-
-  // Actualisation automatique toutes les 3 secondes.
+  // Actualisation du statut toutes les 3 secondes.
   useEffect(() => {
     if (!isRunning) return;
 
@@ -91,6 +80,17 @@ const loadStatus = async () => {
 
     return () => window.clearInterval(interval);
   }, [isRunning, fetchStatus]);
+
+  // Chronomètre actualisé chaque seconde.
+  useEffect(() => {
+    if (!isRunning) return;
+
+    const interval = window.setInterval(() => {
+      setNow(Date.now());
+    }, 1000);
+
+    return () => window.clearInterval(interval);
+  }, [isRunning]);
 
   const startImport = async (): Promise<void> => {
     setStarting(true);
@@ -127,11 +127,24 @@ const loadStatus = async () => {
         )
       : 0;
 
+  // Calcul de la durée réelle de l'import.
+  const duration = lastImport
+    ? new Date(
+        lastImport.finished_at ?? (
+          isRunning
+            ? new Date(now).toISOString()
+            : lastImport.started_at
+        )
+      ).getTime() - new Date(lastImport.started_at).getTime()
+    : 0;
+
+  const formattedDuration = formatDuration(duration);
+
   const statusLabels: Record<ImportStatus["status"], string> = {
-    running: "Synchronisation en cours",
-    success: "Synchronisation terminée",
-    partial: "Synchronisation partielle",
-    failed: "Synchronisation échouée",
+    running: "Import des données en cours",
+    success: "Import terminé avec succès",
+    partial: "Import terminé avec des erreurs",
+    failed: "Import échoué",
   };
 
   if (loading) {
@@ -178,23 +191,60 @@ const loadStatus = async () => {
       {lastImport && (
         <div className="space-y-4">
 
-          <div className="flex justify-between items-center">
-            <span className="text-sm font-medium text-gray-700">
-              {statusLabels[lastImport.status]}
-            </span>
+          {/* Statut et durée */}
+          <div className="flex flex-col sm:flex-row sm:justify-between sm:items-center gap-2">
 
-            <span className="text-sm font-semibold text-gray-900">
-              {progress} %
-            </span>
+            <div className="flex items-center gap-2">
+              <span
+                className={`h-2.5 w-2.5 rounded-full ${
+                  isRunning
+                    ? "bg-blue-500 animate-pulse"
+                    : lastImport.status === "success"
+                      ? "bg-green-500"
+                      : lastImport.status === "partial"
+                        ? "bg-orange-500"
+                        : "bg-red-500"
+                }`}
+              />
+
+              <span className="text-sm font-semibold text-gray-800">
+                {statusLabels[lastImport.status]}
+              </span>
+            </div>
+
+            <div className={`text-sm font-semibold ${
+              isRunning ? "text-blue-600" :
+              lastImport.status === "success" ? "text-green-600" :
+              "text-gray-700"
+            }`}>
+              {isRunning
+                ? `Durée : ${formattedDuration}`
+                : `Durée totale : ${formattedDuration}`}
+            </div>
+
           </div>
 
-          <div className="w-full bg-gray-200 rounded-full h-2.5">
-            <div
-              className="bg-blue-600 h-2.5 rounded-full transition-all duration-500"
-              style={{ width: `${progress}%` }}
-            />
+          {/* Barre de progression */}
+          <div>
+            <div className="flex justify-between items-center mb-2">
+              <span className="text-sm font-medium text-gray-700">
+                Progression
+              </span>
+
+              <span className="text-sm font-semibold text-gray-900">
+                {progress} %
+              </span>
+            </div>
+
+            <div className="w-full bg-gray-200 rounded-full h-2.5">
+              <div
+                className="bg-blue-600 h-2.5 rounded-full transition-all duration-500"
+                style={{ width: `${progress}%` }}
+              />
+            </div>
           </div>
 
+          {/* Statistiques */}
           <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
 
             <div>

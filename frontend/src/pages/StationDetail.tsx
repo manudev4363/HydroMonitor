@@ -148,8 +148,11 @@ function StationDetail() {
           {flowObservation ? (
             <>
               <p className="mt-3 text-3xl font-bold text-cyan-600">
-                {flowObservation.value.toLocaleString('fr-FR')}
-                <span className="ml-2 text-lg font-medium">l/s</span>
+                {(flowObservation.value / 1000).toLocaleString('fr-FR', {
+                  minimumFractionDigits: 3,
+                  maximumFractionDigits: 3
+                })}
+                <span className="ml-2 text-lg font-medium">m³/s</span>
               </p>
 
               <p className="mt-2 text-xs text-gray-400">

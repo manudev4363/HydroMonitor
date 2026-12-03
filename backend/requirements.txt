@@ -1,5 +1,6 @@
-fastapi[standard]
-httpx
-SQLAlchemy
+fastapi
+uvicorn
+sqlalchemy
 psycopg2-binary
 pydantic-settings
+httpx

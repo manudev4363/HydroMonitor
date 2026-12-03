@@ -23,7 +23,6 @@ interface ImportStatusResponse {
   message?: string;
 }
 
-// Formate une durée en minutes et secondes.
 function formatDuration(milliseconds: number): string {
   const totalSeconds = Math.max(0, Math.floor(milliseconds / 1000));
   const minutes = Math.floor(totalSeconds / 60);
@@ -44,7 +43,7 @@ function ObservationSync() {
   const [loading, setLoading] = useState<boolean>(true);
   const [starting, setStarting] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
-  const [now, setNow] = useState<number>(Date.now());
+  const [now, setNow] = useState<number | null>(null);
 
   const isRunning = lastImport?.status === "running";
 
@@ -66,8 +65,13 @@ function ObservationSync() {
   }, []);
 
   // Chargement initial du statut.
+  // Le setTimeout évite un changement d'état synchrone dans l'effet.
   useEffect(() => {
-    void fetchStatus();
+    const timeout = window.setTimeout(() => {
+      void fetchStatus();
+    }, 0);
+
+    return () => window.clearTimeout(timeout);
   }, [fetchStatus]);
 
   // Actualisation du statut toutes les 3 secondes.
@@ -130,12 +134,14 @@ function ObservationSync() {
   // Calcul de la durée réelle de l'import.
   const duration = lastImport
     ? new Date(
-        lastImport.finished_at ?? (
-          isRunning
-            ? new Date(now).toISOString()
-            : lastImport.started_at
-        )
-      ).getTime() - new Date(lastImport.started_at).getTime()
+        lastImport.finished_at ??
+          (isRunning
+            ? new Date(
+                now ?? new Date(lastImport.started_at).getTime()
+              ).toISOString()
+            : lastImport.started_at)
+      ).getTime() -
+      new Date(lastImport.started_at).getTime()
     : 0;
 
   const formattedDuration = formatDuration(duration);
@@ -212,11 +218,15 @@ function ObservationSync() {
               </span>
             </div>
 
-            <div className={`text-sm font-semibold ${
-              isRunning ? "text-blue-600" :
-              lastImport.status === "success" ? "text-green-600" :
-              "text-gray-700"
-            }`}>
+            <div
+              className={`text-sm font-semibold ${
+                isRunning
+                  ? "text-blue-600"
+                  : lastImport.status === "success"
+                    ? "text-green-600"
+                    : "text-gray-700"
+              }`}
+            >
               {isRunning
                 ? `Durée : ${formattedDuration}`
                 : `Durée totale : ${formattedDuration}`}

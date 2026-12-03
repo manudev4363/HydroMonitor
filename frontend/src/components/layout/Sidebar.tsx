@@ -1,9 +1,22 @@
-
 import { NavLink } from 'react-router'
 
-function Sidebar() {
+interface SidebarProps {
+  isOpen: boolean
+  onClose: () => void
+}
+
+function Sidebar({ isOpen, onClose }: SidebarProps) {
   return (
-    <aside className="w-64 min-h-screen bg-slate-900 text-white p-6">
+    <aside
+      className={`
+        fixed inset-y-0 left-0 z-50
+        w-64 min-h-screen
+        bg-slate-900 text-white p-6
+        transition-transform duration-300 ease-in-out
+        md:static md:z-auto md:translate-x-0
+        ${isOpen ? 'translate-x-0' : '-translate-x-full'}
+      `}
+    >
       <h1 className="text-2xl font-bold mb-10">
         HydroMonitor
       </h1>
@@ -12,9 +25,12 @@ function Sidebar() {
         <NavLink
           to="/"
           end
+          onClick={onClose}
           className={({ isActive }) =>
-            `p-3 rounded-lg ${
-              isActive ? 'bg-blue-600' : 'hover:bg-slate-700'
+            `p-3 rounded-lg transition-colors ${
+              isActive
+                ? 'bg-blue-600'
+                : 'hover:bg-slate-700'
             }`
           }
         >
@@ -23,9 +39,12 @@ function Sidebar() {
 
         <NavLink
           to="/stations"
+          onClick={onClose}
           className={({ isActive }) =>
-            `p-3 rounded-lg ${
-              isActive ? 'bg-blue-600' : 'hover:bg-slate-700'
+            `p-3 rounded-lg transition-colors ${
+              isActive
+                ? 'bg-blue-600'
+                : 'hover:bg-slate-700'
             }`
           }
         >
@@ -34,9 +53,12 @@ function Sidebar() {
 
         <NavLink
           to="/observations"
+          onClick={onClose}
           className={({ isActive }) =>
-            `p-3 rounded-lg ${
-              isActive ? 'bg-blue-600' : 'hover:bg-slate-700'
+            `p-3 rounded-lg transition-colors ${
+              isActive
+                ? 'bg-blue-600'
+                : 'hover:bg-slate-700'
             }`
           }
         >

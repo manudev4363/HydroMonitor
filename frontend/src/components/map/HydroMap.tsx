@@ -1,5 +1,5 @@
 
-import { useEffect } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import {
   CircleMarker,
   MapContainer,
@@ -7,9 +7,18 @@ import {
   TileLayer,
   useMap,
 } from 'react-leaflet'
+import { GeoJSON } from 'react-leaflet'
 import { Link } from 'react-router'
 import type { LatLngBoundsExpression } from 'leaflet'
+import type { Feature, Geometry } from 'geojson'
+
 import type { Station } from '../../services/stationService'
+import {
+  getRivers,
+} from '../../services/riverService'
+import type {
+  RiverCollection,
+} from '../../services/riverService'
 
 interface HydroMapProps {
   stations: Station[]
@@ -43,6 +52,131 @@ function MapBounds({ stations }: HydroMapProps) {
   return null
 }
 
+function RiversLayer() {
+  const map = useMap()
+
+  const [rivers, setRivers] = useState<RiverCollection | null>(null)
+  const [error, setError] = useState<string | null>(null)
+
+  const loadRivers = useCallback(async (signal: AbortSignal) => {
+    const bounds = map.getBounds()
+
+    try {
+      setError(null)
+
+      const data = await getRivers(
+        {
+          west: bounds.getWest(),
+          south: bounds.getSouth(),
+          east: bounds.getEast(),
+          north: bounds.getNorth(),
+        },
+        signal
+      )
+
+      if (!signal.aborted) {
+        setRivers(data)
+      }
+    } catch (err) {
+      if (!signal.aborted) {
+        console.error('Erreur chargement des cours d’eau :', err)
+        setError('Impossible de charger les cours d’eau.')
+      }
+    }
+  }, [map])
+
+  useEffect(() => {
+    let controller: AbortController | null = null
+    let timeout: ReturnType<typeof setTimeout>
+
+    const refreshRivers = () => {
+      clearTimeout(timeout)
+      controller?.abort()
+
+      controller = new AbortController()
+
+      // Petit délai pour éviter trop de requêtes pendant le déplacement
+      timeout = setTimeout(() => {
+        loadRivers(controller!.signal)
+      }, 400)
+    }
+
+    // Premier chargement
+    refreshRivers()
+
+    // Rechargement après déplacement ou zoom
+    map.on('moveend', refreshRivers)
+
+    return () => {
+      clearTimeout(timeout)
+      controller?.abort()
+      map.off('moveend', refreshRivers)
+    }
+  }, [map, loadRivers])
+
+  return (
+    <>
+      {rivers && (
+        <GeoJSON
+          key={JSON.stringify(map.getBounds().toBBoxString())}
+          data={rivers}
+          style={() => ({
+            color: '#2563eb',
+            weight: 2,
+            opacity: 0.85,
+          })}
+          onEachFeature={(feature: Feature<Geometry, any>, layer) => {
+            const properties = feature.properties
+
+            const name =
+              properties?.toponyme || 'Cours d’eau sans nom'
+
+            const code =
+              properties?.code_hydrographique
+
+            const permanent =
+              properties?.caractere_permanent
+
+            const importance =
+              properties?.importance
+
+            const popup = document.createElement('div')
+            popup.className = 'min-w-[180px] space-y-1'
+
+            const title = document.createElement('strong')
+            title.textContent = name
+            popup.appendChild(title)
+
+            if (code) {
+              const codeElement = document.createElement('p')
+              codeElement.textContent = `Code hydrographique : ${code}`
+              popup.appendChild(codeElement)
+            }
+
+            if (permanent) {
+              const permanentElement = document.createElement('p')
+              permanentElement.textContent = `Permanence : ${permanent}`
+              popup.appendChild(permanentElement)
+            }
+
+            if (importance !== null && importance !== undefined) {
+              const importanceElement = document.createElement('p')
+              importanceElement.textContent = `Importance : ${importance}`
+              popup.appendChild(importanceElement)
+            }
+
+            layer.bindPopup(popup)
+          }}
+        />
+      )}
+
+      {error && (
+        <></>
+      )}
+    </>
+  )
+}
+
 function HydroMap({ stations }: HydroMapProps) {
   const validStations = stations.filter(
     (station) =>
@@ -62,7 +196,11 @@ function HydroMap({ stations }: HydroMapProps) {
         center={[45.08, 3.8]}
         zoom={9}
         scrollWheelZoom
-        style={{ height: 'calc(100vh - 190px)', minHeight: '500px', width: '100%' }}
+        style={{
+          height: 'calc(100vh - 190px)',
+          minHeight: '500px',
+          width: '100%',
+        }}
       >
         <TileLayer
           attribution='&copy; <a href="https://www.ign.fr/">IGN</a>'
@@ -70,6 +208,8 @@ function HydroMap({ stations }: HydroMapProps) {
         />
 
         <MapBounds stations={validStations} />
+
+        <RiversLayer />
 
         {validStations.map((station) => (
           <CircleMarker

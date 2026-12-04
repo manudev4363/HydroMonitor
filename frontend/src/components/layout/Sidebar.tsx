@@ -38,6 +38,20 @@ function Sidebar({ isOpen, onClose }: SidebarProps) {
         </NavLink>
 
         <NavLink
+          to="/map"
+          onClick={onClose}
+          className={({ isActive }) =>
+            `p-3 rounded-lg transition-colors ${
+              isActive
+                ? 'bg-blue-600'
+                : 'hover:bg-slate-700'
+            }`
+          }
+        >
+          Carte intéractive
+        </NavLink>
+
+        <NavLink
           to="/stations"
           onClick={onClose}
           className={({ isActive }) =>

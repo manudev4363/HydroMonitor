@@ -1,30 +1,42 @@
 
+import { lazy, Suspense } from 'react'
 import { BrowserRouter, Routes, Route } from 'react-router'
-import Dashboard from './pages/Dashboard'
-import Stations from './pages/Stations'
-import StationDetail from './pages/StationDetail'
-import Observations from './pages/Observations'
-import Map from './pages/Map'
+
 import MainLayout from './components/layout/MainLayout'
+
+// Chargement différé des pages
+const Dashboard = lazy(() => import('./pages/Dashboard'))
+const Stations = lazy(() => import('./pages/Stations'))
+const StationDetail = lazy(() => import('./pages/StationDetail'))
+const Observations = lazy(() => import('./pages/Observations'))
+const Map = lazy(() => import('./pages/Map'))
 
 function App() {
   return (
     <BrowserRouter>
-      <Routes>
-        <Route element={<MainLayout />}>
-          <Route path="/" element={<Dashboard />} />
-          <Route path="/stations" element={<Stations />} />
-          <Route path="/map" element={<Map />} />
-          <Route
-            path="/stations/:code"
-            element={<StationDetail />}
-          />
-          <Route
-            path="/observations"
-            element={<Observations />}
-          />
-        </Route>
-      </Routes>
+      <Suspense
+        fallback={
+          <div className="flex min-h-screen items-center justify-center">
+            <p className="text-slate-500">Chargement de HydroMonitor...</p>
+          </div>
+        }
+      >
+        <Routes>
+          <Route element={<MainLayout />}>
+            <Route path="/" element={<Dashboard />} />
+            <Route path="/stations" element={<Stations />} />
+            <Route path="/map" element={<Map />} />
+            <Route
+              path="/stations/:code"
+              element={<StationDetail />}
+            />
+            <Route
+              path="/observations"
+              element={<Observations />}
+            />
+          </Route>
+        </Routes>
+      </Suspense>
     </BrowserRouter>
   )
 }

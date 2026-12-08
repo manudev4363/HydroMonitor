@@ -93,6 +93,7 @@ async def run_import_with_lock(
         )
 
 
+
 async def import_all_observations(
     grandeur_hydro: str = "H,Q",
     size: int = 100,
@@ -115,6 +116,10 @@ async def import_all_observations(
     errors = []
 
     tasks = []
+
+    # Compteurs de concurrence
+    active_stations = 0
+    max_active_stations = 0
 
     try:
         # Récupération des stations
@@ -142,7 +147,27 @@ async def import_all_observations(
             client: httpx.AsyncClient
         ) -> dict:
 
+            nonlocal active_stations
+            nonlocal max_active_stations
+
             async with semaphore:
+
+                active_stations += 1
+
+                max_active_stations = max(
+                    max_active_stations,
+                    active_stations
+                )
+
+                logger.info(
+                    "[PARALLEL] Démarrage station %s | "
+                    "Actives : %s/%s | Maximum observé : %s",
+                    station_code,
+                    active_stations,
+                    MAX_CONCURRENT_STATIONS,
+                    max_active_stations
+                )
+
                 try:
                     raw_observations = await get_observations(
                         station_code=station_code,
@@ -159,6 +184,13 @@ async def import_all_observations(
                     result = await asyncio.to_thread(
                         save_observations,
                         observations
+                    )
+
+                    logger.info(
+                        "[PARALLEL] Station %s terminée | "
+                        "Observations : %s",
+                        station_code,
+                        len(observations)
                     )
 
                     return {
@@ -187,6 +219,16 @@ async def import_all_observations(
                         )
                     }
 
+                finally:
+                    active_stations -= 1
+
+                    logger.info(
+                        "[PARALLEL] Fin traitement station %s | "
+                        "Stations encore actives : %s",
+                        station_code,
+                        active_stations
+                    )
+
         timeout = httpx.Timeout(
             60.0,
             connect=15.0
@@ -204,7 +246,8 @@ async def import_all_observations(
 
             tasks = [
                 asyncio.create_task(
-                    process_station(code, client)
+                    process_station(code, client),
+                    name=f"station-{code}"
                 )
                 for code in station_codes
             ]
@@ -213,7 +256,6 @@ async def import_all_observations(
 
                 station_result = await completed_task
 
-                # Toute station terminée compte dans la progression.
                 stations_processed += 1
 
                 total_received += station_result["received"]
@@ -287,6 +329,13 @@ async def import_all_observations(
             total_stations
         )
 
+        logger.info(
+            "[PARALLEL] Bilan : maximum de %s stations "
+            "traitées simultanément (limite configurée : %s).",
+            max_active_stations,
+            MAX_CONCURRENT_STATIONS
+        )
+
         return {
             "import_id": import_id,
             "status": status,
@@ -297,7 +346,6 @@ async def import_all_observations(
     except Exception as error:
         logger.exception("Erreur générale de synchronisation.")
 
-        # Annulation et récupération des tâches encore actives.
         for task in tasks:
             if not task.done():
                 task.cancel()
@@ -346,3 +394,4 @@ async def import_all_observations(
             )
 
         raise
+

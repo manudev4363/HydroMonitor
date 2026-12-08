@@ -17,7 +17,8 @@ from app.services.observation_persistence import (
     save_observations,
     create_observation_import,
     update_observation_import,
-    finish_observation_import
+    finish_observation_import,
+    is_observation_import_stopping
 )
 
 logger = logging.getLogger(__name__)
@@ -94,6 +95,7 @@ async def run_import_with_lock(
 
 
 
+
 async def import_all_observations(
     grandeur_hydro: str = "H,Q",
     size: int = 100,
@@ -116,10 +118,37 @@ async def import_all_observations(
     errors = []
 
     tasks = []
+    stop_monitor_task = None
+    stop_event = asyncio.Event()
 
     # Compteurs de concurrence
     active_stations = 0
     max_active_stations = 0
+
+    async def monitor_stop_request():
+        """Surveille périodiquement la demande d'arrêt en base."""
+
+        while not stop_event.is_set():
+            try:
+                stopping = await asyncio.to_thread(
+                    is_observation_import_stopping,
+                    import_id
+                )
+
+                if stopping:
+                    logger.warning(
+                        "Demande d'arrêt détectée pour l'import %s.",
+                        import_id
+                    )
+                    stop_event.set()
+                    return
+
+            except Exception:
+                logger.exception(
+                    "Erreur lors de la surveillance de l'arrêt."
+                )
+
+            await asyncio.sleep(1)
 
     try:
         # Récupération des stations
@@ -142,6 +171,7 @@ async def import_all_observations(
             MAX_CONCURRENT_STATIONS
         )
 
+        
         async def process_station(
             station_code: str,
             client: httpx.AsyncClient
@@ -151,6 +181,19 @@ async def import_all_observations(
             nonlocal max_active_stations
 
             async with semaphore:
+
+                # Une station en attente ne démarre pas
+                # si une demande d'arrêt a été détectée.
+                if stop_event.is_set():
+                    return {
+                        "station_code": station_code,
+                        "received": 0,
+                        "inserted": 0,
+                        "updated": 0,
+                        "unchanged": 0,
+                        "error": None,
+                        "stopped": True
+                    }
 
                 active_stations += 1
 
@@ -168,19 +211,69 @@ async def import_all_observations(
                     max_active_stations
                 )
 
+                fetch_task = None
+                stop_wait_task = None
+
                 try:
-                    raw_observations = await get_observations(
-                        station_code=station_code,
-                        grandeur_hydro=grandeur_hydro,
-                        size=size,
-                        client=client
+                    # Récupération HTTP interruptible.
+                    fetch_task = asyncio.create_task(
+                        get_observations(
+                            station_code=station_code,
+                            grandeur_hydro=grandeur_hydro,
+                            size=size,
+                            client=client
+                        )
                     )
+
+                    stop_wait_task = asyncio.create_task(
+                        stop_event.wait()
+                    )
+
+                    done, _ = await asyncio.wait(
+                        {fetch_task, stop_wait_task},
+                        return_when=asyncio.FIRST_COMPLETED
+                    )
+
+                    # L'arrêt est prioritaire si les deux événements
+                    # se produisent simultanément.
+                    if stop_wait_task in done and stop_event.is_set():
+
+                        logger.info(
+                            "Récupération interrompue pour la station %s.",
+                            station_code
+                        )
+
+                        return {
+                            "station_code": station_code,
+                            "received": 0,
+                            "inserted": 0,
+                            "updated": 0,
+                            "unchanged": 0,
+                            "error": None,
+                            "stopped": True
+                        }
+
+                    raw_observations = await fetch_task
 
                     observations = [
                         Observation.model_validate(item)
                         for item in raw_observations
                     ]
 
+                    # Si l'arrêt arrive juste après la récupération,
+                    # on ne démarre pas une nouvelle sauvegarde.
+                    if stop_event.is_set():
+                        return {
+                            "station_code": station_code,
+                            "received": 0,
+                            "inserted": 0,
+                            "updated": 0,
+                            "unchanged": 0,
+                            "error": None,
+                            "stopped": True
+                        }
+
+                    # Une sauvegarde déjà engagée va jusqu'au bout.
                     result = await asyncio.to_thread(
                         save_observations,
                         observations
@@ -199,7 +292,8 @@ async def import_all_observations(
                         "inserted": result["inserted"],
                         "updated": result["updated"],
                         "unchanged": result["unchanged"],
-                        "error": None
+                        "error": None,
+                        "stopped": False
                     }
 
                 except Exception as error:
@@ -214,12 +308,28 @@ async def import_all_observations(
                         "inserted": 0,
                         "updated": 0,
                         "unchanged": 0,
-                        "error": (
-                            f"{type(error).__name__}: {error}"
-                        )
+                        "error": f"{type(error).__name__}: {error}",
+                        "stopped": False
                     }
 
                 finally:
+                    # Nettoyage systématique des tâches enfants,
+                    # y compris en cas d'annulation de la tâche parente.
+                    child_tasks = [
+                        task
+                        for task in (fetch_task, stop_wait_task)
+                        if task is not None and not task.done()
+                    ]
+
+                    for task in child_tasks:
+                        task.cancel()
+
+                    if child_tasks:
+                        await asyncio.gather(
+                            *child_tasks,
+                            return_exceptions=True
+                        )
+
                     active_stations -= 1
 
                     logger.info(
@@ -244,6 +354,11 @@ async def import_all_observations(
             limits=limits
         ) as client:
 
+            # Démarrage de la surveillance de l'arrêt.
+            stop_monitor_task = asyncio.create_task(
+                monitor_stop_request()
+            )
+
             tasks = [
                 asyncio.create_task(
                     process_station(code, client),
@@ -255,6 +370,11 @@ async def import_all_observations(
             for completed_task in asyncio.as_completed(tasks):
 
                 station_result = await completed_task
+
+                # Les stations interrompues ne sont pas
+                # comptabilisées comme des échecs.
+                if station_result["stopped"]:
+                    continue
 
                 stations_processed += 1
 
@@ -291,11 +411,36 @@ async def import_all_observations(
                     error_message
                 )
 
-        # Statut final
-        if errors and stations_processed > len(errors):
+            # Toutes les tâches sont terminées.
+            stop_monitor_task.cancel()
+
+            await asyncio.gather(
+                stop_monitor_task,
+                return_exceptions=True
+            )
+
+            stop_monitor_task = None
+
+        # Vérification finale pour ne pas manquer
+        # une demande d'arrêt arrivée juste avant la fin.
+        stop_requested = (
+            stop_event.is_set()
+            or await asyncio.to_thread(
+                is_observation_import_stopping,
+                import_id
+            )
+        )
+
+        if stop_requested:
+            status = "stopped"
+            error_message = "Synchronisation arrêtée manuellement."
+
+        elif errors and stations_processed > len(errors):
             status = "partial"
+
         elif errors:
             status = "failed"
+
         else:
             status = "success"
 
@@ -309,10 +454,17 @@ async def import_all_observations(
             "unchanged": total_unchanged
         }
 
-        error_message = "\n".join(
-            f"Station {item['station_code']} : {item['error']}"
-            for item in errors
-        ) or None
+        if errors:
+            error_details = "\n".join(
+                f"Station {item['station_code']} : {item['error']}"
+                for item in errors
+            )
+
+            error_message = (
+                f"{error_message}\n{error_details}"
+                if error_message
+                else error_details
+            )
 
         await asyncio.to_thread(
             finish_observation_import,
@@ -345,6 +497,14 @@ async def import_all_observations(
 
     except Exception as error:
         logger.exception("Erreur générale de synchronisation.")
+
+        if stop_monitor_task and not stop_monitor_task.done():
+            stop_monitor_task.cancel()
+
+            await asyncio.gather(
+                stop_monitor_task,
+                return_exceptions=True
+            )
 
         for task in tasks:
             if not task.done():
@@ -394,4 +554,3 @@ async def import_all_observations(
             )
 
         raise
-

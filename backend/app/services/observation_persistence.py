@@ -438,6 +438,54 @@ def update_observation_import(
             raise
 
 
+def request_observation_import_stop(import_id: int) -> str:
+    """Demande l'arrêt d'une synchronisation."""
+
+    with SessionLocal() as db:
+        try:
+            import_record = db.get(
+                ObservationImport,
+                import_id
+            )
+
+            if import_record is None:
+                raise ValueError(
+                    f"Import introuvable : {import_id}"
+                )
+
+            if import_record.status == "running":
+                import_record.status = "stopping"
+                db.commit()
+
+                logger.info(
+                    "Arrêt demandé pour l'import %s.",
+                    import_id
+                )
+
+            return import_record.status
+
+        except Exception:
+            db.rollback()
+            logger.exception(
+                "Erreur lors de la demande d'arrêt de l'import %s.",
+                import_id
+            )
+            raise
+
+def is_observation_import_stopping(import_id: int) -> bool:
+    """Vérifie si une synchronisation doit être arrêtée."""
+
+    with SessionLocal() as db:
+        import_record = db.get(
+            ObservationImport,
+            import_id
+        )
+
+        if import_record is None:
+            return True
+
+        return import_record.status in ("stopping", "stopped")
+
 def finish_observation_import(
     import_id: int,
     status: str,
@@ -448,7 +496,7 @@ def finish_observation_import(
     Termine une synchronisation et enregistre son résultat.
     """
 
-    if status not in ("success", "partial", "failed"):
+    if status not in ("success", "partial", "failed", "stopped"):
         raise ValueError(f"Statut invalide : {status}")
 
     result = result or {}

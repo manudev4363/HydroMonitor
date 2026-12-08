@@ -14,6 +14,14 @@ from app.db.database import SessionLocal
 from app.models.station import Station
 from app.services import observation_import as service
 
+@pytest.fixture(autouse=True)
+def no_stop_requested(monkeypatch):
+    """Simule une synchronisation qui n'a pas reçu de demande d'arrêt."""
+    monkeypatch.setattr(
+        service,
+        "is_observation_import_stopping",
+        lambda import_id: False
+    )
 
 def add_stations(*codes):
     """Ajoute des stations minimales dans la base SQLite de test."""

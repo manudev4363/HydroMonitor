@@ -2,12 +2,19 @@
 import { useCallback, useEffect, useState } from "react";
 import axios from "axios";
 import api from "../../services/api";
+import { stopObservationImport } from "../../services/observationService";
 
 interface ImportStatus {
   id: number;
   started_at: string;
   finished_at: string | null;
-  status: "running" | "success" | "partial" | "failed";
+  status:
+    | "running"
+    | "stopping"
+    | "stopped"
+    | "success"
+    | "partial"
+    | "failed";
   stations_processed: number;
   total_stations: number;
   failed_stations: number;
@@ -42,10 +49,13 @@ function ObservationSync() {
   const [lastImport, setLastImport] = useState<ImportStatus | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [starting, setStarting] = useState<boolean>(false);
+  const [stopping, setStopping] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
   const [now, setNow] = useState<number | null>(null);
 
-  const isRunning = lastImport?.status === "running";
+  const isRunning =
+    lastImport?.status === "running" ||
+    lastImport?.status === "stopping";
 
   const fetchStatus = useCallback(async (): Promise<void> => {
     try {
@@ -65,7 +75,6 @@ function ObservationSync() {
   }, []);
 
   // Chargement initial du statut.
-  // Le setTimeout évite un changement d'état synchrone dans l'effet.
   useEffect(() => {
     const timeout = window.setTimeout(() => {
       void fetchStatus();
@@ -123,6 +132,35 @@ function ObservationSync() {
     }
   };
 
+  const stopImport = async (): Promise<void> => {
+    if (!lastImport || lastImport.status !== "running") return;
+
+    setStopping(true);
+    setError(null);
+
+    try {
+      await stopObservationImport(lastImport.id);
+
+      await fetchStatus();
+    } catch (err: unknown) {
+      if (axios.isAxiosError(err)) {
+        const message =
+          err.response?.data?.detail ||
+          "Impossible d'arrêter la synchronisation.";
+
+        setError(
+          typeof message === "string"
+            ? message
+            : "Impossible d'arrêter la synchronisation."
+        );
+      } else {
+        setError("Une erreur inattendue est survenue.");
+      }
+    } finally {
+      setStopping(false);
+    }
+  };
+
   const progress =
     lastImport && lastImport.total_stations > 0
       ? Math.round(
@@ -148,6 +186,8 @@ function ObservationSync() {
 
   const statusLabels: Record<ImportStatus["status"], string> = {
     running: "Import des données en cours",
+    stopping: "Arrêt de la synchronisation...",
+    stopped: "Synchronisation arrêtée",
     success: "Import terminé avec succès",
     partial: "Import terminé avec des erreurs",
     failed: "Import échoué",
@@ -164,6 +204,7 @@ function ObservationSync() {
   return (
     <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-6 space-y-5">
 
+      {/* En-tête et boutons */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
           <h2 className="text-lg font-semibold text-gray-900">
@@ -175,19 +216,39 @@ function ObservationSync() {
           </p>
         </div>
 
-        <button
-          onClick={startImport}
-          disabled={isRunning || starting}
-          className="px-4 py-2 rounded-lg text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 disabled:bg-gray-400 disabled:cursor-not-allowed"
-        >
-          {starting
-            ? "Lancement..."
-            : isRunning
-              ? "Synchronisation en cours..."
-              : "Synchroniser les données"}
-        </button>
+        <div className="flex flex-col sm:flex-row gap-2">
+
+          <button
+            onClick={startImport}
+            disabled={isRunning || starting}
+            className="px-4 py-2 rounded-lg text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 disabled:bg-gray-400 disabled:cursor-not-allowed"
+          >
+            {starting
+              ? "Lancement..."
+              : isRunning
+                ? "Synchronisation en cours..."
+                : "Synchroniser les données"}
+          </button>
+
+          {isRunning && (
+            <button
+              onClick={stopImport}
+              disabled={
+                stopping ||
+                lastImport?.status === "stopping"
+              }
+              className="px-4 py-2 rounded-lg text-sm font-medium text-white bg-red-600 hover:bg-red-700 disabled:bg-gray-400 disabled:cursor-not-allowed"
+            >
+              {stopping || lastImport?.status === "stopping"
+                ? "Arrêt demandé..."
+                : "Arrêter la synchronisation"}
+            </button>
+          )}
+
+        </div>
       </div>
 
+      {/* Erreurs */}
       {error && (
         <div className="bg-red-50 text-red-700 p-3 rounded-lg text-sm">
           {error}
@@ -203,13 +264,17 @@ function ObservationSync() {
             <div className="flex items-center gap-2">
               <span
                 className={`h-2.5 w-2.5 rounded-full ${
-                  isRunning
+                  lastImport.status === "running"
                     ? "bg-blue-500 animate-pulse"
-                    : lastImport.status === "success"
-                      ? "bg-green-500"
-                      : lastImport.status === "partial"
-                        ? "bg-orange-500"
-                        : "bg-red-500"
+                    : lastImport.status === "stopping"
+                      ? "bg-orange-500 animate-pulse"
+                      : lastImport.status === "success"
+                        ? "bg-green-500"
+                        : lastImport.status === "stopped"
+                          ? "bg-gray-500"
+                          : lastImport.status === "partial"
+                            ? "bg-orange-500"
+                            : "bg-red-500"
                 }`}
               />
 
@@ -221,7 +286,9 @@ function ObservationSync() {
             <div
               className={`text-sm font-semibold ${
                 isRunning
-                  ? "text-blue-600"
+                  ? lastImport.status === "stopping"
+                    ? "text-orange-600"
+                    : "text-blue-600"
                   : lastImport.status === "success"
                     ? "text-green-600"
                     : "text-gray-700"
@@ -304,6 +371,7 @@ function ObservationSync() {
             Stations en erreur : {lastImport.failed_stations}
           </div>
 
+          {/* Détails des erreurs */}
           {lastImport.error_message && (
             <details className="bg-red-50 rounded-lg p-3 text-sm text-red-700">
               <summary className="cursor-pointer font-medium">

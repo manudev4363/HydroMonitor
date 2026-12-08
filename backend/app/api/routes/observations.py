@@ -17,6 +17,7 @@ from app.services.observation_persistence import (
     get_observation_statistics,
     get_observations_last_24h,
     create_observation_import,
+    request_observation_import_stop,
 )
 
 from app.schemas.observation import (
@@ -250,3 +251,28 @@ async def get_observation_import_status():
                 "error_message": latest_import.error_message,
             }
         }
+    
+@router.post("/observations/import/{import_id}/stop")
+async def stop_observation_import(import_id: int):
+    """
+    Demande l'arrêt d'une synchronisation globale.
+    """
+
+    try:
+        status = request_observation_import_stop(import_id)
+
+        return {
+            "import_id": import_id,
+            "status": status,
+            "message": (
+                "Demande d'arrêt enregistrée."
+                if status == "stopping"
+                else f"Synchronisation déjà dans l'état : {status}."
+            ),
+        }
+
+    except ValueError as error:
+        raise HTTPException(
+            status_code=404,
+            detail=str(error),
+        )

@@ -77,3 +77,11 @@ export async function getObservationStatistics(): Promise<ObservationStatistics>
   return response.data
 }
 
+export async function stopObservationImport(
+  importId: number
+): Promise<void> {
+  await api.post(
+    `/stations/observations/import/${importId}/stop`
+  )
+}
+

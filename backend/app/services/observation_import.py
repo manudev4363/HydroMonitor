@@ -22,6 +22,9 @@ from app.services.observation_persistence import (
 )
 
 logger = logging.getLogger(__name__)
+logger.setLevel(logging.DEBUG)
+
+logger.info("Module de synchronisation des observations chargé.")
 
 MAX_CONCURRENT_STATIONS = 5
 IMPORT_LOCK_ID = 20261203
@@ -92,9 +95,6 @@ async def run_import_with_lock(
             release_global_import_lock,
             connection
         )
-
-
-
 
 async def import_all_observations(
     grandeur_hydro: str = "H,Q",

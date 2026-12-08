@@ -37,8 +37,27 @@ jobs:
           pip install -r backend/requirements-dev.txt
 
       - name: Exécuter les tests backend
+        working-directory: backend
         run: |
-          python -m pytest -q --cov=app --cov-report=term-missing
+          python -m pytest -q \
+            --cov=app \
+            --cov-report=term-missing \
+            --cov-report=xml:coverage.xml \
+            --cov-report=html:htmlcov \
+            --html=rapport-tests.html \
+            --self-contained-html
+
+      - name: Publier les rapports de tests
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: backend-test-reports
+          path: |
+            backend/rapport-tests.html
+            backend/htmlcov/
+            backend/coverage.xml
+          if-no-files-found: warn
+          retention-days: 14
 
   frontend-build:
     name: Frontend - Build React

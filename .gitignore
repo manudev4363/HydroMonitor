@@ -18,3 +18,8 @@ dist/
 .coverage
 .coverage.*
 htmlcov/
+
+# Rapports de tests pytest
+rapport-tests.html
+htmlcov/
+coverage.xml

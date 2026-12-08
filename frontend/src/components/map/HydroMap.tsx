@@ -24,6 +24,13 @@ interface HydroMapProps {
   stations: Station[]
 }
 
+interface RiverProperties {
+  toponyme?: string | null
+  code_hydrographique?: string | null
+  caractere_permanent?: string | null
+  importance?: number | null
+}
+
 function MapBounds({ stations }: HydroMapProps) {
   const map = useMap()
 
@@ -125,7 +132,7 @@ function RiversLayer() {
             weight: 2,
             opacity: 0.85,
           })}
-          onEachFeature={(feature: Feature<Geometry, any>, layer) => {
+          onEachFeature={(feature: Feature<Geometry, RiverProperties>, layer) => {
             const properties = feature.properties
 
             const name =

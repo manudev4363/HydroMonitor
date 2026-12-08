@@ -78,6 +78,9 @@ jobs:
         working-directory: frontend
         run: npm ci
 
+      - name: Vérifier le lint
+        run: npm run lint
+
       - name: Compiler le frontend
         working-directory: frontend
         run: npm run build

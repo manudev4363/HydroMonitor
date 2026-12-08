@@ -312,3 +312,29 @@ def test_import_all_releases_lock_if_import_record_creation_fails(monkeypatch):
 
     assert response.status_code == 500
     assert released == [fake_connection]
+
+
+def test_import_all_logs_error_when_releasing_lock_also_fails(monkeypatch, caplog):
+    fake_connection = object()
+    monkeypatch.setattr(
+        observation_routes,
+        "acquire_global_import_lock",
+        lambda: fake_connection,
+    )
+
+    def fail_create_import():
+        raise RuntimeError("database unavailable")
+
+    def fail_release_lock(connection):
+        assert connection is fake_connection
+        raise RuntimeError("unlock failed")
+
+    monkeypatch.setattr(observation_routes, "create_observation_import", fail_create_import)
+    monkeypatch.setattr(observation_routes, "release_global_import_lock", fail_release_lock)
+
+    error_client = TestClient(app, raise_server_exceptions=False)
+    response = error_client.post("/api/v1/stations/observations/import-all")
+
+    assert response.status_code == 500
+    assert "Impossible de lancer la synchronisation globale." in caplog.text
+    assert "Impossible de libérer le verrou PostgreSQL." in caplog.text

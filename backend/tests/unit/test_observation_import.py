@@ -440,3 +440,41 @@ async def test_import_all_observations_respects_concurrency_limit(monkeypatch):
     assert result["stations_processed"] == 7
     assert peak <= service.MAX_CONCURRENT_STATIONS
     assert peak == service.MAX_CONCURRENT_STATIONS
+
+
+@pytest.mark.asyncio
+async def test_import_all_observations_cancels_pending_tasks_and_logs_finalize_error(monkeypatch):
+    add_stations(*(f"STATION-{index}" for index in range(6)))
+    cancelled = []
+
+    async def fake_get_observations(**kwargs):
+        try:
+            if kwargs["station_code"] == "STATION-0":
+                await asyncio.sleep(0.01)
+            else:
+                await asyncio.sleep(0.2)
+            return []
+        except asyncio.CancelledError:
+            cancelled.append(kwargs["station_code"])
+            raise
+
+    monkeypatch.setattr(service, "get_observations", fake_get_observations)
+    monkeypatch.setattr(
+        service,
+        "save_observations",
+        lambda observations: {"inserted": 0, "updated": 0, "unchanged": 0},
+    )
+
+    def fail_update(*args):
+        raise RuntimeError("progress write failed")
+
+    def fail_finish(*args):
+        raise RuntimeError("history finalize failed")
+
+    monkeypatch.setattr(service, "update_observation_import", fail_update)
+    monkeypatch.setattr(service, "finish_observation_import", fail_finish)
+
+    with pytest.raises(RuntimeError, match="progress write failed"):
+        await service.import_all_observations(import_id=63)
+
+    assert cancelled

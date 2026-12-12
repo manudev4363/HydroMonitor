@@ -60,7 +60,7 @@ function ObservationChart() {
 
   // Récupération des observations
   // Une nouvelle requête est déclenchée dès qu'un filtre change.
-    useEffect(() => {
+  useEffect(() => {
     if (!selectedStation || periodeInvalide) {
       return
     }
@@ -112,7 +112,7 @@ function ObservationChart() {
   ])
 
   // Préparation des données pour Recharts
-  // Le filtrage temporel est désormais effectué par le backend.
+  // Le filtrage temporel est effectué par le backend.
   const chartData = observations
     .map(observation => ({
       date: observation.observed_at,
@@ -148,11 +148,15 @@ function ObservationChart() {
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
 
         <div>
-          <label className="mb-1 block text-sm font-medium text-gray-700">
+          <label
+            htmlFor="observation-station"
+            className="mb-1 block text-sm font-medium text-gray-700"
+          >
             Station hydrométrique
           </label>
 
           <select
+            id="observation-station"
             value={selectedStation}
             onChange={event => setSelectedStation(event.target.value)}
             disabled={stations.length === 0}
@@ -167,11 +171,15 @@ function ObservationChart() {
         </div>
 
         <div>
-          <label className="mb-1 block text-sm font-medium text-gray-700">
+          <label
+            htmlFor="observation-grandeur"
+            className="mb-1 block text-sm font-medium text-gray-700"
+          >
             Grandeur hydrologique
           </label>
 
           <select
+            id="observation-grandeur"
             value={grandeur}
             onChange={event =>
               setGrandeur(event.target.value as ObservationGrandeur)
@@ -194,11 +202,15 @@ function ObservationChart() {
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
 
           <div>
-            <label className="mb-1 block text-sm font-medium text-gray-700">
+            <label
+              htmlFor="observation-date-debut"
+              className="mb-1 block text-sm font-medium text-gray-700"
+            >
               Date de début
             </label>
 
             <input
+              id="observation-date-debut"
               type="date"
               value={dateDebut}
               max={dateFin || undefined}
@@ -208,11 +220,15 @@ function ObservationChart() {
           </div>
 
           <div>
-            <label className="mb-1 block text-sm font-medium text-gray-700">
+            <label
+              htmlFor="observation-date-fin"
+              className="mb-1 block text-sm font-medium text-gray-700"
+            >
               Date de fin
             </label>
 
             <input
+              id="observation-date-fin"
               type="date"
               value={dateFin}
               min={dateDebut || undefined}

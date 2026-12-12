@@ -55,7 +55,7 @@ function ObservationChart() {
       }
     }
 
-    loadStations()
+    void loadStations()
   }, [])
 
   // Récupération des observations
@@ -98,7 +98,7 @@ function ObservationChart() {
       }
     }
 
-    loadObservations()
+    void loadObservations()
 
     return () => {
       cancelled = true

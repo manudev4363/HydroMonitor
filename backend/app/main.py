@@ -1,6 +1,8 @@
+
 from fastapi import FastAPI
-from app.api.routes import stations, observations
 from fastapi.middleware.cors import CORSMiddleware
+
+from app.api.routes import stations, observations, health
 
 app = FastAPI(
     title="HydroMonitor API",
@@ -31,13 +33,20 @@ app.include_router(
     prefix="/api/v1"
 )
 
+app.include_router(
+    health.router,
+    prefix="/api/v1"
+)
+
+
 @app.get("/")
 async def root():
     return {
-        "application":"HydroMonitor",
-        "status":"running",
-        "version":"1.0.0"
+        "application": "HydroMonitor",
+        "status": "running",
+        "version": "1.0.0"
     }
+
 
 @app.get("/health")
 async def health_check():

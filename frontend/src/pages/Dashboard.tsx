@@ -16,6 +16,8 @@ import type {
 
 import ObservationSync from '../components/observations/ObservationSync'
 
+import ServiceStatus from '../components/dashboard/ServiceStatus'
+
 function Dashboard() {
   const [stations, setStations] = useState<Station[]>([])
   const [statistics, setStatistics] =
@@ -146,6 +148,9 @@ function Dashboard() {
 
       {/* Synchronisation globale */}
       <ObservationSync />
+
+      {/* Supervision des services */}
+      <ServiceStatus />
 
       {/* Indicateurs */}
       {loading ? (

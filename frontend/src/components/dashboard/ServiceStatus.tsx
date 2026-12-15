@@ -42,14 +42,17 @@ function ServiceStatus() {
 
   // Vérification initiale et actualisation automatique
   useEffect(() => {
-    void checkHealth()
+    const initialTimeout = window.setTimeout(() => {
+        void checkHealth()
+    }, 0)
 
     const interval = window.setInterval(() => {
-      void checkHealth()
+        void checkHealth()
     }, 60_000)
 
     return () => {
-      window.clearInterval(interval)
+        window.clearTimeout(initialTimeout)
+        window.clearInterval(interval)
     }
   }, [checkHealth])
 

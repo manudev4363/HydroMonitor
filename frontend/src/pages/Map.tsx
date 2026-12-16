@@ -6,7 +6,7 @@ import {
 } from '../services/stationService'
 import type { Station } from '../services/stationService'
 
-function Map() {
+function MapHL() {
   const [stations, setStations] = useState<Station[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -79,4 +79,4 @@ function Map() {
   )
 }
 
-export default Map
+export default MapHL

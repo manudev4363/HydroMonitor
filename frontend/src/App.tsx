@@ -9,7 +9,7 @@ const Dashboard = lazy(() => import('./pages/Dashboard'))
 const Stations = lazy(() => import('./pages/Stations'))
 const StationDetail = lazy(() => import('./pages/StationDetail'))
 const Observations = lazy(() => import('./pages/Observations'))
-const Map = lazy(() => import('./pages/Map'))
+const MapHL = lazy(() => import('./pages/Map'))
 
 function App() {
   return (
@@ -25,7 +25,7 @@ function App() {
           <Route element={<MainLayout />}>
             <Route path="/" element={<Dashboard />} />
             <Route path="/stations" element={<Stations />} />
-            <Route path="/map" element={<Map />} />
+            <Route path="/map" element={<MapHL />} />
             <Route
               path="/stations/:code"
               element={<StationDetail />}

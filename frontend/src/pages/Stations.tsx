@@ -29,7 +29,7 @@ function Stations() {
       }
     }
 
-    loadStations()
+    void loadStations()
   }, [])
 
   // Normalisation pour ignorer les accents et la casse

@@ -27,7 +27,7 @@ function MapHL() {
       }
     }
 
-    loadStations()
+    void loadStations()
   }, [])
 
   const locatedStations = stations.filter(

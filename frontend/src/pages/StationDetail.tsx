@@ -70,7 +70,7 @@ function StationDetail() {
       }
     }
 
-    loadStation()
+    void loadStation()
   }, [code])
 
   if (loading) {

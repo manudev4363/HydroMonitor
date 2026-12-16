@@ -120,15 +120,16 @@ async def import_all_observations(
     tasks = []
     stop_monitor_task = None
     stop_event = asyncio.Event()
+    monitor_shutdown_event = asyncio.Event()
 
     # Compteurs de concurrence
     active_stations = 0
     max_active_stations = 0
 
     async def monitor_stop_request():
-        """Surveille périodiquement la demande d'arrêt en base."""
+        """Surveille la demande d'arrêt en base jusqu'à l'arrêt du moniteur."""
 
-        while not stop_event.is_set():
+        while True:
             try:
                 stopping = await asyncio.to_thread(
                     is_observation_import_stopping,
@@ -148,7 +149,16 @@ async def import_all_observations(
                     "Erreur lors de la surveillance de l'arrêt."
                 )
 
-            await asyncio.sleep(1)
+            # Attend jusqu'à une seconde, mais peut être réveillé
+            # immédiatement lorsque le traitement principal se termine.
+            try:
+                await asyncio.wait_for(
+                    monitor_shutdown_event.wait(),
+                    timeout=1.0
+                )
+                return
+            except asyncio.TimeoutError:
+                continue
 
     try:
         # Récupération des stations
@@ -411,8 +421,8 @@ async def import_all_observations(
                     error_message
                 )
 
-            # Toutes les tâches sont terminées.
-            stop_monitor_task.cancel()
+            # Toutes les tâches sont terminées : réveil et arrêt du moniteur.
+            monitor_shutdown_event.set()
 
             await asyncio.gather(
                 stop_monitor_task,
@@ -499,7 +509,7 @@ async def import_all_observations(
         logger.exception("Erreur générale de synchronisation.")
 
         if stop_monitor_task and not stop_monitor_task.done():
-            stop_monitor_task.cancel()
+            monitor_shutdown_event.set()
 
             await asyncio.gather(
                 stop_monitor_task,

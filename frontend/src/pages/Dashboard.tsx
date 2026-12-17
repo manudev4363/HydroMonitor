@@ -1,4 +1,3 @@
-
 import { useEffect, useState } from 'react'
 
 import { getStations } from '../services/stationService'
@@ -15,8 +14,6 @@ import type {
 } from '../services/observationService'
 
 import ObservationSync from '../components/observations/ObservationSync'
-
-import ServiceStatus from '../components/dashboard/ServiceStatus'
 
 function Dashboard() {
   const [stations, setStations] = useState<Station[]>([])
@@ -149,9 +146,6 @@ function Dashboard() {
       {/* Synchronisation globale */}
       <ObservationSync />
 
-      {/* Supervision des services */}
-      <ServiceStatus />
-
       {/* Indicateurs */}
       {loading ? (
         <p className="text-gray-500">
@@ -166,7 +160,7 @@ function Dashboard() {
           {indicators.map(indicator => (
             <div
               key={indicator.title}
-              className={`rounded-xl border border-gray-200 bg-white p-6 shadow-sm`}
+              className="rounded-xl border border-gray-200 bg-white p-6 shadow-sm"
             >
               <div className={`inline-flex rounded-lg p-3 ${indicator.background}`}>
                 <span className={`text-2xl font-bold ${indicator.color}`}>

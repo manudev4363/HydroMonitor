@@ -5,6 +5,14 @@ interface SidebarProps {
   onClose: () => void
 }
 
+const navItems = [
+  { to: '/', label: 'Tableau de bord', end: true },
+  { to: '/map', label: 'Carte interactive' },
+  { to: '/stations', label: 'Stations' },
+  { to: '/observations', label: 'Observations' },
+  { to: '/monitoring', label: 'Monitoring' },
+]
+
 function Sidebar({ isOpen, onClose }: SidebarProps) {
   return (
     <aside
@@ -22,62 +30,23 @@ function Sidebar({ isOpen, onClose }: SidebarProps) {
       </h1>
 
       <nav className="flex flex-col gap-3">
-        <NavLink
-          to="/"
-          end
-          onClick={onClose}
-          className={({ isActive }) =>
-            `p-3 rounded-lg transition-colors ${
-              isActive
-                ? 'bg-blue-600'
-                : 'hover:bg-slate-700'
-            }`
-          }
-        >
-          Tableau de bord
-        </NavLink>
-
-        <NavLink
-          to="/map"
-          onClick={onClose}
-          className={({ isActive }) =>
-            `p-3 rounded-lg transition-colors ${
-              isActive
-                ? 'bg-blue-600'
-                : 'hover:bg-slate-700'
-            }`
-          }
-        >
-          Carte intéractive
-        </NavLink>
-
-        <NavLink
-          to="/stations"
-          onClick={onClose}
-          className={({ isActive }) =>
-            `p-3 rounded-lg transition-colors ${
-              isActive
-                ? 'bg-blue-600'
-                : 'hover:bg-slate-700'
-            }`
-          }
-        >
-          Stations
-        </NavLink>
-
-        <NavLink
-          to="/observations"
-          onClick={onClose}
-          className={({ isActive }) =>
-            `p-3 rounded-lg transition-colors ${
-              isActive
-                ? 'bg-blue-600'
-                : 'hover:bg-slate-700'
-            }`
-          }
-        >
-          Observations
-        </NavLink>
+        {navItems.map(({ to, label, end }) => (
+          <NavLink
+            key={to}
+            to={to}
+            end={end}
+            onClick={onClose}
+            className={({ isActive }) =>
+              `p-3 rounded-lg transition-colors ${
+                isActive
+                  ? 'bg-blue-600'
+                  : 'hover:bg-slate-700'
+              }`
+            }
+          >
+            {label}
+          </NavLink>
+        ))}
       </nav>
     </aside>
   )

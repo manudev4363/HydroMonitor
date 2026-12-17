@@ -12,3 +12,9 @@ export async function getHubeauHealth(): Promise<ServiceHealth> {
 
   return response.data
 }
+
+export async function getDatabaseHealth(): Promise<ServiceHealth> {
+  const response = await api.get<ServiceHealth>('/health/database')
+
+  return response.data
+}

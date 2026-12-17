@@ -1,4 +1,3 @@
-
 import { lazy, Suspense } from 'react'
 import { BrowserRouter, Routes, Route } from 'react-router'
 
@@ -10,6 +9,7 @@ const Stations = lazy(() => import('./pages/Stations'))
 const StationDetail = lazy(() => import('./pages/StationDetail'))
 const Observations = lazy(() => import('./pages/Observations'))
 const MapHL = lazy(() => import('./pages/Map'))
+const Monitoring = lazy(() => import('./pages/Monitoring'))
 
 function App() {
   return (
@@ -17,7 +17,9 @@ function App() {
       <Suspense
         fallback={
           <div className="flex min-h-screen items-center justify-center">
-            <p className="text-slate-500">Chargement de HydroMonitor...</p>
+            <p className="text-slate-500">
+              Chargement de HydroMonitor...
+            </p>
           </div>
         }
       >
@@ -33,6 +35,10 @@ function App() {
             <Route
               path="/observations"
               element={<Observations />}
+            />
+            <Route
+              path="/monitoring"
+              element={<Monitoring />}
             />
           </Route>
         </Routes>
